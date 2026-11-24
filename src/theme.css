@@ -1,0 +1,12 @@
+:root {
+  --aurora-bg: #040812;
+  --aurora-surface: #081827;
+  --aurora-hover: #113046;
+  --aurora-ink: #e4f4ff;
+  --aurora-muted: #9bb9cb;
+  --aurora-line: #244b60;
+  --aurora-accent: #4fe3ff;
+  --aurora-accent-rgb: 79 227 255;
+  --aurora-accent-bright: #b6f5ff;
+  --aurora-control-ink: #031521;
+}

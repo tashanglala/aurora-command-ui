@@ -1,0 +1,247 @@
+.github-focus {
+  margin-bottom: 16px;
+  color: var(--aurora-ink);
+}
+
+.github-report,
+.github-connection {
+  min-width: 0;
+}
+
+.github-report h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.github-report p,
+.github-connection p {
+  margin: 0;
+  color: var(--aurora-muted);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.github-report .github-caption {
+  color: var(--aurora-muted);
+  font-size: 12px;
+}
+
+.github-next {
+  padding: 16px;
+  border: 1px solid rgb(var(--aurora-accent-rgb) / .28);
+  border-radius: 10px;
+  background: #0b2636;
+}
+
+.github-next h3 {
+  margin-top: 4px;
+  font: 600 22px/1.2 "Space Grotesk", "Segoe UI", sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.github-report a:not(.repo-row),
+.github-private > a {
+  color: var(--aurora-accent);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.github-report a svg,
+.github-private a svg {
+  margin-inline-start: 5px;
+  vertical-align: -2px;
+}
+
+.github-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.github-next .github-actions {
+  margin-top: 12px;
+}
+
+.github-progress:first-child { margin-top: 0; margin-bottom: 14px; }
+.github-status-actions { margin-top: 12px; }
+.github-status + .github-report { margin-top: 12px; }
+
+.github-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 13px;
+}
+
+.github-actions button,
+.github-form button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid rgb(var(--aurora-accent-rgb) / .38);
+  border-radius: 8px;
+  background: var(--aurora-surface);
+  color: var(--aurora-ink);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.github-actions button:hover:enabled,
+.github-form button:hover:enabled {
+  background: var(--aurora-hover);
+}
+
+.github-actions button:disabled,
+.github-form button:disabled {
+  opacity: .72;
+}
+
+.github-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.github-form label {
+  flex: 1 1 230px;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--aurora-muted);
+  font-size: 13px;
+}
+
+.github-form input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--aurora-line);
+  border-radius: 8px;
+  background: #081d2d;
+  color: var(--aurora-ink);
+  font-size: 16px;
+}
+
+.github-private,
+.github-repositories {
+  margin-top: 12px;
+  color: var(--aurora-ink);
+  font-size: 13px;
+}
+
+.github-private summary,
+.github-repositories summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+}
+
+.github-private .github-form,
+.github-private > p:last-child {
+  margin-top: 8px;
+}
+
+.github-private > a {
+  display: inline-block;
+  margin-top: 6px;
+}
+
+.github-focus .github-report {
+  margin-top: 14px;
+}
+
+.github-status {
+  margin: 9px 0 0;
+  color: var(--aurora-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.github-status:empty {
+  display: none;
+}
+
+.github-progress,
+.github-improvement,
+.github-recent,
+.github-report > .github-caption {
+  margin-top: 14px;
+}
+
+.github-week {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0 0 6px;
+}
+
+.github-week div {
+  display: inline-flex;
+  flex-direction: column;
+}
+
+.github-week div strong {
+  font: 600 30px/1 "Space Grotesk", "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.github-week div span {
+  margin-top: 4px;
+  color: var(--aurora-muted);
+  font-size: 12px;
+}
+
+.github-week svg {
+  color: var(--aurora-muted);
+  transform: rotate(180deg);
+}
+
+.github-recent ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.github-recent li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+
+.github-recent small {
+  color: var(--aurora-muted);
+  white-space: nowrap;
+}
+
+.github-report a:focus-visible,
+.github-private a:focus-visible,
+.github-private summary:focus-visible,
+.github-repositories summary:focus-visible {
+  outline: 2px solid var(--aurora-accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 440px) {
+  .github-repositories .repo-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .github-repositories .repo-row strong {
+    overflow-wrap: anywhere;
+  }
+}

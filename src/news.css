@@ -1,0 +1,106 @@
+.news-story {
+  width: min(100%, 44rem);
+  margin: 0 auto;
+  padding-block: clamp(24px, 6vh, 62px);
+}
+
+.news-story h2 {
+  margin: 0;
+  color: var(--aurora-ink);
+  font-size: clamp(1.45rem, 3vw, 2.55rem);
+  line-height: 1.17;
+  overflow-wrap: anywhere;
+}
+
+.news-story-meta,
+.news-panel-hint {
+  color: var(--aurora-muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.news-story-meta { margin: 12px 0 0; }
+.news-panel-hint { margin: 0 0 6px; }
+
+.news-story-excerpt {
+  margin: 24px 0;
+  color: var(--aurora-ink);
+  font-size: 1rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.news-story-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.news-story-actions > * {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  max-width: 100%;
+  padding-inline: 12px;
+  border: 1px solid rgb(var(--aurora-accent-rgb) / .3);
+  background: transparent;
+  color: var(--aurora-ink);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.news-story-actions > a {
+  background: rgb(var(--aurora-accent-rgb) / .12);
+  color: var(--aurora-accent);
+}
+
+.news-briefing {
+  min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.news-list li:has(.news-story-button) {
+  padding: 0;
+  opacity: 1;
+  transform: none;
+}
+
+.news-story-button,
+button.news-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.news-story-button { padding: clamp(8px, 1.4vh, 14px) 12px; }
+button.news-item + button.news-item { border-top: 1px solid var(--aurora-line); }
+
+.news-story-button:hover,
+.news-story-actions > *:hover {
+  background: rgb(var(--aurora-accent-rgb) / .15);
+}
+
+.news-story-button:focus-visible,
+button.news-item:focus-visible,
+.news-story-actions > *:focus-visible {
+  outline: 2px solid var(--aurora-accent);
+  outline-offset: -3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .news-list li,
+  .news-item { transition: none; }
+}

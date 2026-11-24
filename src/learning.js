@@ -1,4 +1,4 @@
-// AURORA learning helpers: study path, pace tracking, word of the day, GitHub insights.
+// AURORA learning helpers: study path, pace tracking, word of the day, and tech news.
 // Everything here is plain data + pure functions so it is easy to edit.
 
 export const STORE = {
@@ -67,16 +67,47 @@ export const CURRICULUM = [
 
 const doneIdSet = (history) => new Set(history.filter((h) => h.finishedAt).map((h) => h.id));
 
-/** Next item: always the lowest unfinished level, random inside it. */
-export function pickNext(history) {
+/** Next item: always the lowest unfinished level, random inside it.
+ *  Items Aurora can play directly (a video or playlist, or any topic when a YouTube key is set)
+ *  are preferred. A topic search is only used as a last resort when there is no key. */
+export function pickNext(history, hasKey = false) {
   const done = doneIdSet(history);
+  const choose = (list) => list[Math.floor(Math.random() * list.length)];
   for (const level of CURRICULUM) {
     const left = level.items.filter((item) => !done.has(item.id));
-    if (left.length) return { level, item: left[Math.floor(Math.random() * left.length)], review: false };
+    if (!left.length) continue;
+    const playable = left.filter((item) => item.kind !== "search" || hasKey);
+    return { level, item: choose(playable.length ? playable : left), review: false };
   }
   // Everything finished: allow review picks from any level.
   const all = CURRICULUM.flatMap((level) => level.items.map((item) => ({ level, item })));
-  return { ...all[Math.floor(Math.random() * all.length)], review: true };
+  const pool = all.filter(({ item }) => item.kind !== "search" || hasKey);
+  return { ...choose(pool.length ? pool : all), review: true };
+}
+
+/** Finds embeddable videos on a topic with the YouTube Data API (needs a free API key). */
+export async function searchYouTube(query, key, signal) {
+  const params = new URLSearchParams({
+    part: "snippet", type: "video", videoEmbeddable: "true", safeSearch: "strict",
+    relevanceLanguage: "en", maxResults: "10", q: query, key,
+  });
+  const timeout = AbortSignal.timeout(4000);
+  const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (!res.ok) {
+    let reason = `YouTube returned an error (${res.status}).`;
+    try {
+      const body = await res.json();
+      const msg = body?.error?.message;
+      if (msg) reason = msg.replace(/<[^>]+>/g, "").slice(0, 160);
+    } catch { /* keep generic reason */ }
+    throw new Error(reason);
+  }
+  const data = await res.json();
+  return (data.items || [])
+    .filter((item) => item?.id?.videoId)
+    .map((item) => ({ id: item.id.videoId, title: item.snippet?.title || "YouTube video", channel: item.snippet?.channelTitle || "" }));
 }
 
 export function levelProgress(history) {
@@ -163,60 +194,271 @@ export function wordOfTheDay(day) {
   return WORDS[dayNumber % WORDS.length];
 }
 
-/* -------------------------------------------------------------- GitHub insight
-   Uses GitHub's public REST API (no login, 60 requests/hour). It only sees public
-   repositories and their metadata. It does NOT read or review your code. */
-export async function fetchRepos(user) {
-  const res = await fetch(`https://api.github.com/users/${encodeURIComponent(user)}/repos?per_page=100&sort=pushed`);
-  if (res.status === 404) throw new Error("GitHub user not found. Check the username.");
-  if (res.status === 403) throw new Error("GitHub's hourly request limit was reached. Try again later.");
-  if (!res.ok) throw new Error(`GitHub returned an error (${res.status}).`);
-  const data = await res.json();
-  return data
-    .filter((repo) => !repo.fork)
-    .map((repo) => ({
-      name: repo.name,
-      description: repo.description || "",
-      language: repo.language || "",
-      pushedAt: repo.pushed_at,
-      stars: repo.stargazers_count,
-      issues: repo.open_issues_count,
-      topics: repo.topics || [],
-      license: Boolean(repo.license),
-      url: repo.html_url,
-    }));
-}
-
-export function daysSince(iso, now = Date.now()) {
-  return Math.max(0, Math.floor((now - new Date(iso).getTime()) / 86400000));
-}
-
-export function agoText(days) {
+function agoText(days) {
   if (days === 0) return "today";
   if (days === 1) return "yesterday";
   return `${days} days ago`;
 }
 
-const nameList = (repos) => `${repos.slice(0, 3).map((r) => r.name).join(", ")}${repos.length > 3 ? " and others" : ""}`;
+/* ------------------------------------------------------------------ tech news
+   Reads public RSS feeds through rss2json.com (a free service that adds the CORS
+   headers browsers need). Falls back to Hacker News search if the feeds fail.
+   Uses the article text available in the publisher's feed. Nothing about you is sent,
+   but those services can see your IP address. */
+const FEEDS = {
+  cyber: [
+    ["The Hacker News", "https://feeds.feedburner.com/TheHackersNews"],
+    ["BleepingComputer", "https://www.bleepingcomputer.com/feed/"],
+    ["Krebs on Security", "https://krebsonsecurity.com/feed/"],
+  ],
+  tech: [
+    ["Ars Technica", "https://feeds.arstechnica.com/arstechnica/technology-lab"],
+    ["The Verge", "https://www.theverge.com/rss/index.xml"],
+    ["TechCrunch", "https://techcrunch.com/feed/"],
+  ],
+};
+const newsCache = {};
 
-export function repoInsights(repos, now = Date.now()) {
-  if (!repos.length) return { headline: "No public repositories were found.", tips: [], sorted: [] };
-  const sorted = [...repos].sort((a, b) => new Date(b.pushedAt) - new Date(a.pushedAt));
-  const counts = {};
-  repos.forEach((r) => { if (r.language) counts[r.language] = (counts[r.language] || 0) + 1; });
-  const langs = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([lang, n]) => `${lang} (${n})`);
-  const newest = sorted[0];
-  const headline = `${repos.length} public repositories. Most recently updated: ${newest.name}, ${agoText(daysSince(newest.pushedAt, now))}. Top languages: ${langs.join(", ") || "none detected"}.`;
+export const NEWS_BRIEFING_COUNT = 5;
+const NEWS_NUMBERS = [
+  "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
+];
+const STORY_NUMBER = `(-?\\d+|${NEWS_NUMBERS.join("|")})\\b`;
+const STORY_NOUN = "(?:news(?: (?:story|item|headline|article))?|stories|story|headlines?|item|article)";
+const NUMBERED_STORY = new RegExp(`\\b${STORY_NOUN} (?:(?:number|no) )?${STORY_NUMBER}`);
+const DIRECT_STORY = new RegExp(`^(?:the )?${STORY_NOUN} `);
+const FOLLOWUP_NUMBER = new RegExp(`(?:^|\\b(?:about|on|details?|read|open|summari[sz]e|explain) (?:the )?)number ${STORY_NUMBER}`);
 
-  const tips = [];
-  const noDescription = repos.filter((r) => !r.description);
-  const noTopics = repos.filter((r) => !r.topics.length);
-  const noLicense = repos.filter((r) => !r.license);
-  const stale = repos.filter((r) => daysSince(r.pushedAt, now) > 60);
-  if (noDescription.length) tips.push(`Add a one-line description to ${nameList(noDescription)}.`);
-  if (noTopics.length) tips.push(`Add topics such as cybersecurity or react to ${nameList(noTopics)} so recruiters can find them.`);
-  if (noLicense.length) tips.push(`Add a license to ${nameList(noLicense)}.`);
-  if (stale.length) tips.push(`${stale.length} ${stale.length === 1 ? "repository hasn't" : "repositories haven't"} changed in over 60 days (${nameList(stale)}). Finish, archive or pin your best work.`);
-  if (!tips.length) tips.push("Your repositories look well maintained. Pin your top six on your profile.");
-  return { headline, tips, sorted };
+export function parseNewsFollowup(normalized) {
+  const query = normalized.replace(/^(?:(?:hey|ok|okay) )?aurora\b\s*/, "")
+    .replace(/^(?:please )?(?:(?:can|could|would|will) you )?(?:please )?/, "");
+  const hasAction = /^(?:give|tell|read|open|show|summari[sz]e|summary|explain|details?|more|what|i (?:want|need|would like))\b/.test(query);
+  const match = (hasAction || DIRECT_STORY.test(query) ? query.match(NUMBERED_STORY) : null)
+    || (hasAction || query.startsWith("number ") ? query.match(FOLLOWUP_NUMBER) : null);
+  if (!match) return null;
+  const value = match[1];
+  const asWord = NEWS_NUMBERS.indexOf(value);
+  return { number: asWord < 0 ? Number(value) : asWord, open: /^open\b/.test(query) };
+}
+
+const FEED_ENTITIES = { amp: "&", quot: '"', apos: "'", nbsp: " ", lt: "<", gt: ">", hellip: "…", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", mdash: "—", ndash: "–" };
+
+function feedText(html) {
+  if (typeof html !== "string") return "";
+  return html.replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (entity, name) => {
+      if (name.startsWith("#")) {
+        const code = name[1].toLowerCase() === "x" ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+        return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+      }
+      const key = name.toLowerCase();
+      return Object.hasOwn(FEED_ENTITIES, key) ? FEED_ENTITIES[key] : entity;
+    })
+    .replace(/\s+/g, " ").trim();
+}
+
+function shortenExcerpt(text, length) {
+  if (text.length <= length) return text;
+  const excerpt = text.slice(0, length);
+  const sentenceEnd = [...excerpt.matchAll(/[.!?](?=\s|$)/g)].at(-1)?.index ?? -1;
+  if (sentenceEnd >= length * 0.6) return excerpt.slice(0, sentenceEnd + 1);
+  const wordEnd = excerpt.lastIndexOf(" ");
+  return `${excerpt.slice(0, wordEnd > 0 ? wordEnd : length)}…`;
+}
+
+export function cleanSummary(html) {
+  return shortenExcerpt(feedText(html), 300);
+}
+
+function sourceUrl(value) {
+  try {
+    const url = new URL(value);
+    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch { /* A feed entry can be missing a valid URL. */ }
+  return "";
+}
+
+function agoLabel(ms, now = Date.now()) {
+  const h = Math.max(0, Math.floor((now - ms) / 3600000));
+  if (h < 1) return "just now";
+  if (h < 24) return `${h}h ago`;
+  return agoText(Math.floor(h / 24));
+}
+
+async function fetchFallbackNews(kind, signal) {
+  const query = kind === "cyber" ? "cybersecurity" : "technology";
+  const res = await fetch(`https://hn.algolia.com/api/v1/search_by_date?query=${query}&tags=story&hitsPerPage=12`, { signal });
+  if (!res.ok) throw new Error("News sources are unreachable.");
+  const data = await res.json();
+  return data.hits.map((hit) => {
+    const body = feedText(hit.story_text);
+    return {
+      title: feedText(hit.title), source: "Hacker News",
+      link: sourceUrl(hit.url) || (/^\d+$/.test(hit.objectID) ? `https://news.ycombinator.com/item?id=${hit.objectID}` : ""),
+      time: hit.created_at_i * 1000 || 0,
+      summary: shortenExcerpt(body, 300),
+      details: shortenExcerpt(body, 720),
+    };
+  }).filter((item) => item.title && item.link);
+}
+
+export async function fetchNews(kind = "cyber", signal) {
+  signal?.throwIfAborted();
+  const cached = newsCache[kind];
+  if (cached && Date.now() - cached.at < 15 * 60000) return cached.items;
+
+  const request = new AbortController();
+  const requestSignals = [request.signal, AbortSignal.timeout(5000)];
+  if (signal) requestSignals.push(signal);
+  const active = AbortSignal.any(requestSignals);
+  const feedSignal = AbortSignal.any([active, AbortSignal.timeout(2500)]);
+  let hasFeedItems = false;
+  let fallback;
+  function startFallback() {
+    if (!fallback) {
+      fallback = fetchFallbackNews(kind, active);
+      // The fallback can reject before the primary feed requests have settled.
+      fallback.catch(() => {});
+    }
+    return fallback;
+  }
+
+  const fallbackTimer = setTimeout(() => {
+    if (!hasFeedItems && !active.aborted) startFallback();
+  }, 1200);
+  let items;
+  try {
+    const settled = await Promise.allSettled(FEEDS[kind].map(async ([source, url]) => {
+      const res = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(url)}`, { signal: feedSignal });
+      if (!res.ok) throw new Error(String(res.status));
+      const data = await res.json();
+      if (data.status !== "ok") throw new Error("feed");
+      const batch = data.items.slice(0, 8).map((item) => {
+        const description = feedText(item.description);
+        const content = feedText(item.content);
+        const title = feedText(item.title);
+        const longer = content.length > description.length ? content : description;
+        return {
+          title, source, link: sourceUrl(item.link),
+          time: Date.parse((item.pubDate || "").replace(" ", "T").replace(/(\d{2}:\d{2}:\d{2})$/, "$1Z")) || 0,
+          summary: shortenExcerpt(description || content, 300),
+          details: longer === title ? "" : shortenExcerpt(longer, 720),
+        };
+      }).filter((item) => item.title && item.link);
+      if (batch.length) hasFeedItems = true;
+      return batch;
+    }));
+    active.throwIfAborted();
+    items = settled.filter((result) => result.status === "fulfilled").flatMap((result) => result.value);
+    if (!items.length) items = await startFallback();
+    active.throwIfAborted();
+  } finally {
+    clearTimeout(fallbackTimer);
+    request.abort();
+  }
+
+  const seen = new Set();
+  items = items.sort((a, b) => b.time - a.time).filter((n) => {
+    const title = n.title.toLowerCase();
+    if (seen.has(title) || seen.has(n.link)) return false;
+    seen.add(title);
+    seen.add(n.link);
+    return true;
+  }).slice(0, NEWS_BRIEFING_COUNT)
+    .map((n) => ({ ...n, ago: n.time ? agoLabel(n.time) : "" }));
+  if (!items.length) throw new Error("No headlines found.");
+  newsCache[kind] = { at: Date.now(), items };
+  return items;
+}
+
+/* ------------------------------------------------------------ local AI (Ollama)
+   Talks to Ollama running on THIS computer (http://127.0.0.1:11434). Nothing is
+   sent to the internet. Install from ollama.com, then run: ollama pull llama3.2 */
+const OLLAMA = "http://127.0.0.1:11434";
+const aiError = (code, message) => Object.assign(new Error(message), { code });
+
+export async function listOllamaModels(signal) {
+  let res;
+  const timeout = AbortSignal.timeout(5000);
+  try {
+    res = await fetch(`${OLLAMA}/api/tags`, {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error",
+    });
+  } catch {
+    signal?.throwIfAborted();
+    throw aiError("no-ollama", "Start Ollama on this device and try again.");
+  }
+  if (!res.ok) throw aiError("no-ollama", "Ollama did not answer.");
+  const names = ((await res.json()).models || []).filter((model) => typeof model.name === "string" &&
+    !/(?:[:\-])cloud(?:$|:)/i.test(model.name) && !model.remote_host && !model.remote_model).map((model) => model.name);
+  if (!names.length) throw aiError("no-model", "Install a local model in Ollama and try again.");
+  return names;
+}
+
+const cleanAiReply = (value) => value.replace(/[*#_`>]/g, "").replace(/\s+/g, " ").trim().slice(0, 900);
+
+async function* ollamaRecords(body) {
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const chunk of body) {
+    pending += decoder.decode(chunk, { stream: true });
+    let newline;
+    while ((newline = pending.indexOf("\n")) >= 0) {
+      const line = pending.slice(0, newline).trim();
+      pending = pending.slice(newline + 1);
+      if (line.length > 1_000_000) throw aiError("failed", "Ollama reply record was too large.");
+      if (line) yield JSON.parse(line);
+    }
+    if (pending.length > 1_000_000) throw aiError("failed", "Ollama reply record was too large.");
+  }
+  pending += decoder.decode();
+  if (pending.trim()) yield JSON.parse(pending);
+}
+
+export async function askOllama({ model, system, messages, requireLocal = false, signal, onUpdate }) {
+  if (requireLocal) {
+    const res = await fetch(`${OLLAMA}/api/show`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }),
+      signal, redirect: "error",
+    });
+    if (!res.ok) throw aiError("model-check", "I couldn't verify the selected Ollama model. Choose an installed local model in Second Brain.");
+    const details = await res.json();
+    if (details.remote_model || details.remote_host || /(?:[:\-])cloud(?:$|:)/i.test(model)) {
+      throw aiError("model-check", "Choose an installed local Ollama model to use your Second Brain.");
+    }
+  }
+  const res = await fetch(`${OLLAMA}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal,
+    redirect: "error",
+    body: JSON.stringify({ model, stream: Boolean(onUpdate), messages: [{ role: "system", content: system }, ...messages], options: { temperature: 0.6, num_predict: 280 } }),
+  });
+  if (!res.ok) throw aiError("failed", `Ollama returned ${res.status}.`);
+  let answer = "";
+  if (onUpdate && res.body && !res.headers.get("content-type")?.includes("application/json")) {
+    let done = false;
+    for await (const record of ollamaRecords(res.body)) {
+      signal?.throwIfAborted();
+      if (record.error) throw aiError("failed", "Ollama couldn't finish the reply.");
+      if (requireLocal && (record.remote_host || record.remote_model)) throw aiError("model-check", "Choose an installed local Ollama model to use your Second Brain.");
+      const chunk = record.message?.content;
+      if (typeof chunk === "string" && chunk && answer.length < 9000) {
+        answer += chunk;
+        onUpdate(cleanAiReply(answer));
+      }
+      if (record.done === true) { done = true; break; }
+    }
+    if (!done) throw aiError("failed", "Ollama closed before finishing the reply.");
+  } else {
+    const data = await res.json();
+    answer = data.message?.content || "";
+  }
+  signal?.throwIfAborted();
+  const text = cleanAiReply(answer);
+  if (!text) throw aiError("failed", "Empty answer.");
+  return text;
 }

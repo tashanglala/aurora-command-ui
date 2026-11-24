@@ -1,3 +1,13 @@
 node_modules
 dist
 .env
+.env.*
+.envrc
+*.env
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+.aurora-workspace/
+/public/mediapipe/
