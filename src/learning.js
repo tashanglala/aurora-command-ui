@@ -1,6 +1,8 @@
 // AURORA learning helpers: study path, pace tracking, word of the day, and tech news.
 // Everything here is plain data + pure functions so it is easy to edit.
 
+import { ollamaRequest } from "./ollamaTransport.js";
+
 export const STORE = {
   watch: "aurora.v2.watch",
   links: "aurora.v2.links",
@@ -377,15 +379,14 @@ export async function fetchNews(kind = "cyber", signal) {
 /* ------------------------------------------------------------ local AI (Ollama)
    Talks to Ollama running on THIS computer (http://127.0.0.1:11434). Nothing is
    sent to the internet. Install from ollama.com, then run: ollama pull llama3.2 */
-const OLLAMA = "http://127.0.0.1:11434";
 const aiError = (code, message) => Object.assign(new Error(message), { code });
 
 export async function listOllamaModels(signal) {
   let res;
   const timeout = AbortSignal.timeout(5000);
   try {
-    res = await fetch(`${OLLAMA}/api/tags`, {
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error",
+    res = await ollamaRequest("/api/tags", {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch {
     signal?.throwIfAborted();
@@ -396,6 +397,15 @@ export async function listOllamaModels(signal) {
     !/(?:[:\-])cloud(?:$|:)/i.test(model.name) && !model.remote_host && !model.remote_model).map((model) => model.name);
   if (!names.length) throw aiError("no-model", "Install a local model in Ollama and try again.");
   return names;
+}
+
+export async function preloadOllamaModel(model, { keepAlive, signal }) {
+  const res = await ollamaRequest("/api/chat", {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal,
+    body: JSON.stringify({ model, messages: [], stream: false, keep_alive: keepAlive }),
+  });
+  if (!res.ok) throw aiError("failed", "Ollama could not load the model.");
+  await res.body?.cancel();
 }
 
 const cleanAiReply = (value) => value.replace(/[*#_`>]/g, "").replace(/\s+/g, " ").trim().slice(0, 900);
@@ -418,11 +428,13 @@ async function* ollamaRecords(body) {
   if (pending.trim()) yield JSON.parse(pending);
 }
 
-export async function askOllama({ model, system, messages, requireLocal = false, signal, onUpdate }) {
+export async function askOllama({
+  model, system, messages, requireLocal = false, signal, onUpdate, completeReply, options, keepAlive, think,
+}) {
   if (requireLocal) {
-    const res = await fetch(`${OLLAMA}/api/show`, {
+    const res = await ollamaRequest("/api/show", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }),
-      signal, redirect: "error",
+      signal,
     });
     if (!res.ok) throw aiError("model-check", "I couldn't verify the selected Ollama model. Choose an installed local model in Second Brain.");
     const details = await res.json();
@@ -430,16 +442,18 @@ export async function askOllama({ model, system, messages, requireLocal = false,
       throw aiError("model-check", "Choose an installed local Ollama model to use your Second Brain.");
     }
   }
-  const res = await fetch(`${OLLAMA}/api/chat`, {
+  const res = await ollamaRequest("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal,
-    redirect: "error",
-    body: JSON.stringify({ model, stream: Boolean(onUpdate), messages: [{ role: "system", content: system }, ...messages], options: { temperature: 0.6, num_predict: 280 } }),
+    body: JSON.stringify({
+      model, stream: Boolean(onUpdate || completeReply), messages: [{ role: "system", content: system }, ...messages],
+      options: { temperature: 0.6, num_predict: 280, ...options }, keep_alive: keepAlive, think,
+    }),
   });
   if (!res.ok) throw aiError("failed", `Ollama returned ${res.status}.`);
   let answer = "";
-  if (onUpdate && res.body && !res.headers.get("content-type")?.includes("application/json")) {
+  if ((onUpdate || completeReply) && res.body && !res.headers.get("content-type")?.includes("application/json")) {
     let done = false;
     for await (const record of ollamaRecords(res.body)) {
       signal?.throwIfAborted();
@@ -448,7 +462,10 @@ export async function askOllama({ model, system, messages, requireLocal = false,
       const chunk = record.message?.content;
       if (typeof chunk === "string" && chunk && answer.length < 9000) {
         answer += chunk;
-        onUpdate(cleanAiReply(answer));
+        const partial = cleanAiReply(answer);
+        const completed = completeReply?.(partial);
+        if (completed) return completed;
+        onUpdate?.(partial);
       }
       if (record.done === true) { done = true; break; }
     }

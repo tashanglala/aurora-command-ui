@@ -53,3 +53,14 @@ test("a gap between frames cannot satisfy the hold and coordinates stay on scree
   assert.equal(gesture.armed, false);
   assert.equal(gesture.mode, "field");
 });
+
+test("stable hand poses expose richer orb shapes", () => {
+  const gesture = createOrbGesture();
+  for (let now = 0; now <= 1000; now += 100) updateOrbGesture(gesture, open, now);
+  const flat = { ...open, flat: 0.8 };
+  updateOrbGesture(gesture, flat, 1100);
+  assert.equal(updateOrbGesture(gesture, flat, 1300).form, "flat");
+  const fist = { ...open, open: false, pinch: 0.1, fist: true };
+  updateOrbGesture(gesture, fist, 1400);
+  assert.equal(updateOrbGesture(gesture, fist, 1600).form, "fist");
+});

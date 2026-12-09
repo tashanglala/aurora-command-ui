@@ -20,6 +20,7 @@ const proxy = { "^/api/workspace/": {
 } };
 
 export default defineConfig({
+  base: "./",
   define: { __AURORA_REMOTE_WORKSPACE__: JSON.stringify(Boolean(remote)) },
   server: {
     proxy,

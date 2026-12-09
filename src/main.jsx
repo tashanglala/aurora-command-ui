@@ -10,7 +10,7 @@ import {
 import {
   CURRICULUM, STORE, levelProgress, load, pickNext,
   paceNudge, paceStats, save, searchYouTube, sessionMinutes, wordOfTheDay, fetchNews,
-  askOllama, listOllamaModels, parseNewsFollowup,
+  askOllama, listOllamaModels, parseNewsFollowup, preloadOllamaModel,
 } from "./learning.js";
 import { GithubConnection, GithubReport, GithubStatusContent } from "./GithubFocus.jsx";
 import { githubActivityText, githubUsername, isFineGrainedToken, loadGithubFocus, loadGithubProjects } from "./github.js";
@@ -23,7 +23,8 @@ import { createOrbGesture, updateOrbGesture } from "./orbGesture.js";
 import "./standby.css";
 import HoloOrb from "./HoloOrb.jsx";
 import NewsGlobe from "./NewsGlobe.jsx";
-import ParticleOrb from "./ParticleOrb.jsx";
+import PlasmaOrb from "./PlasmaOrb.jsx";
+import WakeTranscript from "./WakeTranscript.jsx";
 import JarvisRings from "./JarvisRings.jsx";
 import SecondBrain from "./SecondBrain.jsx";
 import ProjectWorkspace from "./ProjectWorkspace.jsx";
@@ -31,7 +32,12 @@ import { classifyProjectCommand, useProjectWorkspace } from "./projectWorkspace.
 import { buildBrainContext, MODEL_KEY, readBrain, saveBrain } from "./brain.js";
 import { parseDashboardIntent } from "./dashboardIntents.js";
 import { AURORA_PREFIX, AURORA_PREFIX_RAW, focusAdvice, isFocusCommand, isStopCommand } from "./commandFocus.js";
-import { routeCompanion, LISTEN_SYSTEM, HELPLINE_MESSAGE, START_MESSAGE, END_MESSAGE } from "./companion.js";
+import { chooseVoice, createDesktopRecognition, isFullWakeCommand, isWakeCommand, normalize, shouldAcceptVoiceResult, speechChunks, waitForVoices, WAKE_PHRASE } from "./voice.js";
+import { createWhisperRecognition } from "./whisperRecognition.js";
+import {
+  completeCompanionReply, isCompanionExitCommand, selectCompanionModel, routeCompanion, COMPANION_KEEP_ALIVE,
+  COMPANION_WAIT_MS, LISTEN_SYSTEM, FAST_LISTEN_SYSTEM, HELPLINE_MESSAGE, START_MESSAGE, END_MESSAGE,
+} from "./companion.js";
 
 // Keep the storage key from AURORA's original uploaded project so existing tasks survive.
 const STORAGE_KEY = "aurora.v2.missions";
@@ -80,17 +86,6 @@ function readTasks() {
   return WELCOME_TASKS.map((task) => ({ ...task, due: localDay() }));
 }
 
-function normalize(text) {
-  return String(text)
-    .toLowerCase()
-    .replace(/[’']/g, "")
-    .replace(/[^a-z0-9\s:-]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// The dashboard stays hidden until the user says: "Aurora, I'm here, wake up".
-const isWakeCommand = (text) => /\baurora\b/.test(text) && /\b(im|i am|i m) (here|hear)\b/.test(text) && /\bwake ?up\b/.test(text);
 const isSleepCommand = (text) => /\b(sleep aurora|aurora sleep|go to sleep aurora|aurora go to sleep|aurora standby)\b/.test(text);
 const formattedDate = (date) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
@@ -145,36 +140,6 @@ function HudFrame({ title, tag, onClose, persistent, children }) {
   );
 }
 
-// Aurora's voice: always one consistent female English voice, chosen once.
-const FEMALE_PREFS = [/aria/i, /jenny/i, /michelle/i, /\bana\b/i, /sonia/i, /libby/i, /zira/i, /hazel/i, /susan/i, /samantha/i, /karen/i, /moira/i, /tessa/i, /google us english/i, /female/i];
-const MALE_NAMES = /\b(david|mark|guy|ryan|george|james|richard|alex|daniel|fred|tom|eric|brian|christopher|roger|steffan|thomas|oliver|liam|davis)\b/i;
-
-function pickFemaleVoice(voices, wanted) {
-  if (wanted) {
-    const chosen = voices.find((v) => v.name === wanted);
-    if (chosen) return chosen;
-  }
-  const english = voices.filter((v) => /^en/i.test(v.lang) && !MALE_NAMES.test(v.name));
-  for (const pattern of FEMALE_PREFS) {
-    const match = english.find((v) => pattern.test(v.name));
-    if (match) return match;
-  }
-  return null;
-}
-
-// Short chunks avoid Chrome's bug where long speech silently stops.
-function splitSpeech(text) {
-  const parts = text.match(/[^.!?]+[.!?]*\s*/g) || [text];
-  const chunks = [];
-  let current = "";
-  for (const part of parts) {
-    if ((current + part).length > 170 && current) { chunks.push(current.trim()); current = part; }
-    else current += part;
-  }
-  if (current.trim()) chunks.push(current.trim());
-  return chunks;
-}
-
 // Turn a YouTube watch/playlist link into an embeddable player URL (null for search pages).
 function embedUrl(url) {
   try {
@@ -210,6 +175,8 @@ function trendPath(values) {
 
 function App() {
   const [awake, setAwake] = useState(false);
+  const awakeRef = useRef(awake);
+  awakeRef.current = awake;
   const [handOn, setHandOn] = useState(() => load("aurora.v2.hand", false));
   const [gestureStatus, setGestureStatus] = useState("field");
   const [cameraState, setCameraState] = useState("off");
@@ -226,6 +193,7 @@ function App() {
   const [muted, setMuted] = useState(false);
   const [voiceMessage, setVoiceMessage] = useState("Microphone off");
   const [transcript, setTranscript] = useState("");
+  const [wakeAttempt, setWakeAttempt] = useState(null);
   const [showWakeInput, setShowWakeInput] = useState(false);
   const [wakeText, setWakeText] = useState("");
   const [commandText, setCommandText] = useState("");
@@ -265,11 +233,12 @@ function App() {
   const [caption, setCaption] = useState(null);
   const [showLog, setShowLog] = useState(false);
   const [messages, setMessages] = useState([
-    { author: "aurora", text: "Ready when you are. Say “Aurora, I’m here, wake up” after enabling your microphone." },
+    { author: "aurora", text: `Ready when you are. Say “${WAKE_PHRASE}” after enabling your microphone.` },
   ]);
 
   const recognitionRef = useRef(null);
   const micWantedRef = useRef(false);
+  const micStartRef = useRef(0);
   const speakingRef = useRef(false);
   const aiHistory = useRef([]);
   const aiRequestRef = useRef(null);
@@ -282,14 +251,16 @@ function App() {
   const listenRef = useRef(false);
   const [listenOn, setListenOn] = useState(false);
   const aiModel = useRef("");
+  const companionModel = useRef("");
   const [news, setNews] = useState({ items: [], at: 0, kind: "cyber" });
   const mutedRef = useRef(false);
   const restartTimerRef = useRef(null);
+  const wakeAttemptTimerRef = useRef(null);
   const commandHandlerRef = useRef(() => {});
   const logsEndRef = useRef(null);
   const remindRef = useRef(() => {});
-  const voiceRef = useRef(null);
   const speechIdRef = useRef(0);
+  const speechPresentationRef = useRef(null);
   const lastSpokenAtRef = useRef(0);
   const utteranceRef = useRef(null);
   const logRef = useRef(null);
@@ -297,6 +268,27 @@ function App() {
   const commandVersionRef = useRef(0);
   const hudTimerRef = useRef(null);
   const captionTimerRef = useRef(null);
+
+  useEffect(() => {
+    recognitionRef.current?.setMode?.(awake ? "commands" : "wake");
+  }, [awake]);
+
+  useEffect(() => {
+    if (!awake || !listenOn) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
+    async function warmCompanion() {
+      const names = await listOllamaModels(signal);
+      signal.throwIfAborted();
+      const model = selectCompanionModel(names, modelChoice);
+      if (!model) return;
+      companionModel.current = model;
+      await preloadOllamaModel(model, { keepAlive: COMPANION_KEEP_ALIVE, signal });
+    }
+    // The first real request can still proceed if background preloading fails.
+    warmCompanion().catch(() => {});
+    return () => controller.abort();
+  }, [awake, listenOn, modelChoice]);
 
   const today = localDay();
   const pending = tasks.filter((task) => !task.done);
@@ -364,8 +356,7 @@ function App() {
     const refresh = () => {
       const list = synth.getVoices();
       setVoices(list.filter((v) => /^en/i.test(v.lang)));
-      voiceRef.current = pickFemaleVoice(list, links.voiceName);
-      setVoiceLabel(voiceRef.current ? voiceRef.current.name : "");
+      setVoiceLabel(chooseVoice(list, links.voiceName)?.name || "");
     };
     refresh();
     synth.addEventListener("voiceschanged", refresh);
@@ -376,6 +367,7 @@ function App() {
     micWantedRef.current = false;
     aiRequestRef.current?.abort();
     clearTimeout(restartTimerRef.current);
+    clearTimeout(wakeAttemptTimerRef.current);
     recognitionRef.current?.abort();
     newsRequestRef.current?.abort();
     watchRequestRef.current?.abort();
@@ -424,12 +416,24 @@ function App() {
     if (!hold) captionTimerRef.current = setTimeout(() => setCaption(null), Math.min(14000, 5000 + text.length * 55));
   }
 
+  function clearCaption() {
+    clearTimeout(captionTimerRef.current);
+    setCaption(null);
+  }
+
+  function finishSpeechPresentation() {
+    const finish = speechPresentationRef.current;
+    speechPresentationRef.current = null;
+    finish?.();
+  }
+
   function stopSpeechOutput() {
     if (!speakingRef.current) return;
     speechIdRef.current += 1;
     if (window.speechSynthesis) {
       try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
     }
+    finishSpeechPresentation();
     speakingRef.current = false;
     lastSpokenAtRef.current = Date.now();
     setSpeaking(false);
@@ -449,21 +453,37 @@ function App() {
   }
 
   function say(text, link, opts = {}) {
+    finishSpeechPresentation();
     report(text, "aurora", link);
-    showCaption(text);
-    if (mutedRef.current || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    if (opts.segments) clearCaption();
+    else showCaption(text);
+    const synth = window.speechSynthesis;
+    const Utterance = window.SpeechSynthesisUtterance;
+    if (mutedRef.current) {
+      setVoiceMessage("Voice output is muted. Turn the speaker back on to hear Aurora.");
+      return;
+    }
+    if (!synth || typeof Utterance !== "function") {
+      setVoiceMessage("Voice output is unavailable in this window. The reply is shown on screen.");
+      return;
+    }
+    const wantedVoice = links.voiceName;
     const id = speechIdRef.current + 1;
     speechIdRef.current = id;
-    window.speechSynthesis.cancel();
+    synth.cancel();
+    speechPresentationRef.current = opts.onFinish ?? null;
     speakingRef.current = true;
     setSpeaking(true);
     clearTimeout(restartTimerRef.current);
-    const chunks = splitSpeech(text);
+    const chunks = speechChunks(opts.segments ?? [text]);
     let index = 0;
+    let activeSegment = -1;
     let watchdog = null;
+    let voice;
     const finish = () => {
       if (speechIdRef.current !== id) return;
       clearTimeout(watchdog);
+      finishSpeechPresentation();
       speakingRef.current = false;
       lastSpokenAtRef.current = Date.now();
       setSpeaking(false);
@@ -472,25 +492,42 @@ function App() {
     const next = () => {
       if (speechIdRef.current !== id) return;
       if (index >= chunks.length) { finish(); return; }
-      const utterance = new SpeechSynthesisUtterance(chunks[index]);
-      index += 1;
-      opts.onChunk?.(chunks[index - 1]);
-      const voice = voiceRef.current;
+      const chunk = chunks[index++];
+      const utterance = new Utterance(chunk.text);
+      if (opts.onSegmentStart) {
+        utterance.onstart = () => {
+          if (speechIdRef.current !== id || chunk.segmentIndex === activeSegment) return;
+          activeSegment = chunk.segmentIndex;
+          opts.onSegmentStart(activeSegment);
+        };
+      }
       if (voice) { utterance.voice = voice; utterance.lang = voice.lang; } else utterance.lang = "en-US";
       utterance.rate = 1;
       utterance.pitch = 1.05;
       utterance.volume = 1;
       utterance.onend = next;
       utterance.onerror = (event) => {
-        if (event.error === "interrupted" || event.error === "canceled") return;
-        next();
+        if (event.error === "interrupted" || event.error === "canceled") { finish(); return; }
+        setVoiceMessage(`Voice output error${event.error ? ` (${event.error})` : ""}. The reply is still shown on screen.`);
+        finish();
       };
       utteranceRef.current = utterance; // keep a reference so the browser can't garbage-collect it mid-speech
-      try { window.speechSynthesis.resume(); window.speechSynthesis.speak(utterance); }
+      try { synth.resume(); synth.speak(utterance); }
       catch { finish(); }
     };
-    watchdog = setTimeout(finish, Math.min(120000, 5000 + text.length * 90));
-    setTimeout(() => { if (speechIdRef.current === id) next(); }, 80);
+    watchdog = setTimeout(() => {
+      if (speechIdRef.current === id) {
+        setVoiceMessage("Voice output stalled. The reply is still shown on screen.");
+        stopSpeechOutput();
+      }
+    }, Math.min(120000, 5000 + text.length * 90));
+    setTimeout(async () => {
+      if (speechIdRef.current !== id) return;
+      await waitForVoices(synth, wantedVoice);
+      if (speechIdRef.current !== id) return;
+      voice = chooseVoice(synth.getVoices(), wantedVoice);
+      next();
+    }, 80);
   }
 
   useEffect(() => {
@@ -508,7 +545,9 @@ function App() {
       if (signal.aborted) return;
       const gesture = orbControl.current;
       updateOrbGesture(gesture, frame, performance.now());
-      const next = gesture.mode === "orb" && gesture.armed ? "armed" : gesture.mode;
+      const next = gesture.mode === "orb"
+        ? (gesture.form === "flat" ? "flat" : gesture.form === "fist" ? "fist" : gesture.form === "point" ? "point" : gesture.form === "ring" ? "ring" : gesture.armed ? "armed" : "orb")
+        : gesture.mode;
       if (next !== status) {
         status = next;
         setGestureStatus(next);
@@ -554,11 +593,12 @@ function App() {
     setPlayerClosed(true);
     setBlockedLink(null);
     setTranscript("");
+    setWakeAttempt(null);
     cancelNewsRequest();
     closeHud();
     setCaption(null);
     setSection("overview");
-    say("Entering standby mode. I'll respond when you say: Aurora, I'm here, wake up.");
+    say("Entering standby. The wake phrase is on screen.");
   }
 
   function addTask(title, due = today, track = "Cybersecurity") {
@@ -813,6 +853,7 @@ function App() {
   function changeModel(model) {
     clearAiContext();
     aiModel.current = "";
+    companionModel.current = "";
     setModelChoice(model);
     setModelStatus("");
     save(MODEL_KEY, model);
@@ -839,29 +880,40 @@ Study: ${stats.total} videos finished, ${stats.week} in the last 7 days, ${stats
 Aurora features: voice commands, planner, study path and pace, word of the day, GitHub focus, Cisco progress, numbered tech and cyber news, reminders, and a Second Brain library for saved notes and workflows.`;
   }
 
-  async function askAI(question, mode = "coach") {
+  async function askAI(question, mode = "coach", { useBrain = mode !== "listen" } = {}) {
     cancelAi();
     const controller = new AbortController();
     aiRequestRef.current = controller;
+    const companion = mode === "listen";
+    const quickCompanion = companion && !useBrain;
+    const modelCache = companion ? companionModel : aiModel;
     setThinking(true);
-    showCaption(mode === "listen" ? "Listening to you…" : "Thinking…", true);
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]);
+    showCaption("Thinking…", true);
+    const deadline = AbortSignal.timeout(companion ? COMPANION_WAIT_MS : 120000);
+    const signal = AbortSignal.any([controller.signal, deadline]);
     try {
-      let model = modelChoice || aiModel.current;
+      let model = modelChoice || modelCache.current;
       if (!model) {
         const names = await listOllamaModels(signal);
-        if (controller.signal.aborted) return;
-        model = names.find((n) => /llama3|qwen|gemma|mistral|phi/i.test(n)) || names[0];
-        aiModel.current = model;
+        signal.throwIfAborted();
+        model = companion ? selectCompanionModel(names)
+          : names.find((n) => /llama3|qwen|gemma|mistral|phi/i.test(n)) || names[0];
+        modelCache.current = model;
       }
-      const hist = mode === "listen" ? listenHistory : aiHistory;
-      const history = hist.current.slice(-8);
-      const context = buildBrainContext(brain, question);
-      const system = [mode === "listen" ? LISTEN_SYSTEM : aiSystem(), context].filter(Boolean).join("\n\n");
+      const hist = companion ? listenHistory : aiHistory;
+      const history = hist.current.slice(quickCompanion ? -4 : -8);
+      const context = useBrain ? buildBrainContext(brain, question) : "";
+      const listenSystem = quickCompanion ? FAST_LISTEN_SYSTEM : LISTEN_SYSTEM;
+      const system = [companion ? listenSystem : aiSystem(), context].filter(Boolean).join("\n\n");
+      const performanceOptions = companion ? { keepAlive: COMPANION_KEEP_ALIVE, think: false } : {};
+      if (quickCompanion) {
+        performanceOptions.options = { num_predict: 56 };
+        performanceOptions.completeReply = completeCompanionReply;
+      }
       let lastPreview = "";
       let previewAt = -Infinity;
       const reply = await askOllama({ model, system, messages: [...history, { role: "user", content: question }],
-        requireLocal: Boolean(context), signal,
+        requireLocal: companion || Boolean(context), signal, ...performanceOptions,
         onUpdate: (text) => {
           const now = performance.now();
           if (signal.aborted || !text || text === lastPreview || now - previewAt < 150) return;
@@ -870,16 +922,20 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
           setCaption((current) => ({ text, key: current?.key ?? Date.now() }));
         },
       });
-      if (controller.signal.aborted) return;
+      signal.throwIfAborted();
       hist.current = [...history, { role: "user", content: question }, { role: "assistant", content: reply }];
       say(reply);
     } catch (error) {
       if (controller.signal.aborted) return;
-      aiModel.current = "";
+      modelCache.current = "";
       if (error.code === "model-check") {
         say(error.message);
-      } else if (mode === "listen") {
-        say("I hear you. Take a gentle breath and take it easy, you deserve a rest. (Ollama isn't running yet—launch Ollama on your PC to enable full AI responses.)");
+      } else if (companion) {
+        let message = "I’m here. The local model couldn’t finish that reply.";
+        if (deadline.aborted) message = "I’m here. The local model took too long to reply.";
+        else if (error.code === "no-ollama") message = "I’m here. Open Ollama to continue our conversation.";
+        else if (error.code === "no-model") message = "I’m here. Companion needs an installed local Ollama model.";
+        say(message);
       } else {
         say(error.code === "no-ollama" ? "My AI brain isn't running. Launch the Ollama app on your computer, keep it open, and ask me again."
           : error.code === "no-model" ? "Ollama is running but has no model installed. Open a terminal and run 'ollama run llama3.2'."
@@ -914,12 +970,28 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
       if (request.signal.aborted) return;
       setNewsNotice("");
       setNews({ items, at: Date.now(), kind });
-      const headlines = items.map((item, i) => `Number ${i + 1}: ${item.title}, from ${item.source}.`).join(" ");
-      say(`Here are the latest ${kind === "tech" ? "tech" : "cybersecurity"} headlines. ${headlines} Ask for more details about a story by number.`, undefined, {
-        onChunk: (chunk) => {
-          const numbers = [...chunk.matchAll(/(?:^|\. )Number (\d+):/g)];
-          if (numbers.length) setNewsIdx(Number(numbers.at(-1)[1]) - 1);
+      const headlines = items.map((item, i) => `Number ${i + 1}: ${item.title}, from ${item.source}.`);
+      const segments = [
+        `Here are the latest ${kind === "tech" ? "tech" : "cybersecurity"} headlines.`,
+        ...headlines,
+        "Ask for more details about a story by number.",
+      ];
+      const endHeadline = () => {
+        setNewsIdx(-1);
+        clearCaption();
+      };
+      say(segments.join(" "), undefined, {
+        segments,
+        onSegmentStart: (segmentIndex) => {
+          const newsIndex = segmentIndex - 1;
+          if (newsIndex < 0 || newsIndex >= headlines.length) {
+            endHeadline();
+            return;
+          }
+          setNewsIdx(newsIndex);
+          showCaption(headlines[newsIndex], true);
         },
+        onFinish: endHeadline,
       });
     } catch {
       if (request.signal.aborted) return;
@@ -971,11 +1043,16 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
 
     if (!awake) {
       if (isWakeCommand(normalized)) {
-        if (handOn && !orbControl.current.armed && source === "voice") setVoiceMessage("Show your open hand to the camera first.");
-        else { report(raw, "you"); wake(); }
+        report(raw, "you");
+        wake();
       } else if (speakingRef.current && isStopCommand(q)) {
         stopSpeaking();
-      } else if (source !== "voice") { report(raw, "you"); report("Standby: waiting for “Aurora, I’m here, wake up”."); }
+      } else if (source === "voice") {
+        setWakeAttempt({ text: raw.slice(0, 240) });
+      } else {
+        report(raw, "you");
+        report(`Standby is waiting for “${WAKE_PHRASE}”.`);
+      }
       return;
     }
     if (source === "voice" && !q) { setVoiceMessage("Listening for your command"); return; }
@@ -996,7 +1073,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
     const stopListen = () => { listenRef.current = false; setListenOn(false); listenHistory.current = []; };
     if (isStopCommand(q)) {
       stopSpeaking();
-      if (listenRef.current && /\bstop (listening|companion|rant)\b/.test(q)) {
+      if (listenRef.current && isCompanionExitCommand(q)) {
         stopListen();
         say(END_MESSAGE);
         return;
@@ -1030,7 +1107,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
     }
     if (/\b(?:use (?:my |the )?second brain|(?:ask|recall) (?:from )?(?:my |the )?second brain|what do you remember about)\b/.test(q)) {
       beginCommand();
-      askAI(raw, listenRef.current ? "listen" : "coach");
+      askAI(raw, listenRef.current ? "listen" : "coach", { useBrain: true });
       return;
     }
     if (followup) { beginCommand({ keepNews: true }); showNewsStory(followup); return; }
@@ -1151,36 +1228,64 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
   };
 
   function disableMicrophone() {
+    micStartRef.current += 1;
     micWantedRef.current = false;
     setMicOn(false);
     clearTimeout(restartTimerRef.current);
+    clearTimeout(wakeAttemptTimerRef.current);
     const current = recognitionRef.current;
     recognitionRef.current = null;
     try { current?.abort(); } catch { /* May already be stopped. */ }
     setListening(false);
     setTranscript("");
+    setWakeAttempt(null);
     setVoiceMessage("Microphone off");
   }
 
-  function enableMicrophone() {
+  async function enableMicrophone() {
+    const desktop = window.auroraSpeech;
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) {
+    if (!desktop && !Recognition) {
       setVoiceMessage("This browser doesn't support speech recognition. Use the text command option.");
       return;
     }
-    const recognizer = new Recognition();
+    const ticket = ++micStartRef.current;
+    micWantedRef.current = true;
+    setMicOn(true);
+    setVoiceMessage(desktop ? "Starting local speech recognition…" : "Requesting microphone permission…");
+    const usingWhisper = desktop?.hasWhisper ? await desktop.hasWhisper().catch(() => false) : false;
+    if (!micWantedRef.current || ticket !== micStartRef.current) return;
+    const mode = awakeRef.current ? "commands" : "wake";
+    const isEcho = () => speakingRef.current || Date.now() - lastSpokenAtRef.current < 700;
+    const recognizer = usingWhisper
+      ? createWhisperRecognition(desktop, mode, { isEcho })
+      : desktop ? createDesktopRecognition(desktop, mode) : new Recognition();
     recognizer.lang = "en-US";
     recognizer.continuous = true;
     recognizer.interimResults = true;
     recognizer.maxAlternatives = 1;
-    micWantedRef.current = true;
-    setMicOn(true);
     recognitionRef.current = recognizer;
-    setVoiceMessage("Requesting microphone permission…");
-    recognizer.onstart = () => {
+    recognizer.onstart = (event) => {
       if (recognitionRef.current !== recognizer) return;
       setListening(true);
-      setVoiceMessage("Microphone active — listening for AURORA");
+      const deviceLabel = event?.deviceLabel?.trim().slice(0, 80);
+      setVoiceMessage(deviceLabel ? `Microphone · ${deviceLabel}` : "Microphone ready");
+    };
+    recognizer.onspeechstart = () => {
+      if (recognitionRef.current !== recognizer || awakeRef.current || speakingRef.current) return;
+      clearTimeout(wakeAttemptTimerRef.current);
+      setTranscript("");
+      setWakeAttempt({ pending: true });
+      wakeAttemptTimerRef.current = setTimeout(() => {
+        setWakeAttempt((attempt) => attempt?.pending ? { text: "" } : attempt);
+      }, usingWhisper ? 24000 : 6000);
+    };
+    recognizer.onnomatch = (event) => {
+      if (recognitionRef.current !== recognizer || awakeRef.current || speakingRef.current || event?.duringPlayback) return;
+      clearTimeout(wakeAttemptTimerRef.current);
+      const text = event?.text || event?.results?.[event.resultIndex]?.[0]?.transcript || "";
+      setTranscript("");
+      setWakeAttempt({ text: text.trim().slice(0, 240) });
     };
     recognizer.onresult = (event) => {
       netFails = 0;
@@ -1188,37 +1293,41 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
         const result = event.results[index];
         const text = result[0]?.transcript?.trim() || "";
         const normalized = normalize(text);
-        const echoWindow = speakingRef.current || Date.now() - lastSpokenAtRef.current < 700;
-        if (echoWindow) {
-          const explicitCommand = AURORA_PREFIX.test(normalized) && !isWakeCommand(normalized);
-          if (!result.isFinal || !(explicitCommand || isStopCommand(normalized))) continue;
-        }
+        const echoWindow = isEcho() || event.duringPlayback;
+        if (!shouldAcceptVoiceResult(normalized, {
+          isFinal: result.isFinal, echoWindow, companionActive: listenRef.current,
+          spokenText: utteranceRef.current?.text,
+        })) continue;
         if (result.isFinal && text) {
+          clearTimeout(wakeAttemptTimerRef.current);
+          if (usingWhisper && !awakeRef.current && !isFullWakeCommand(text)) {
+            setTranscript("");
+            setWakeAttempt({ text: text.slice(0, 240) });
+            return;
+          }
           commandHandlerRef.current(text, "voice");
           return;
         }
-        if (text) setTranscript(text);
+        if (text) setTranscript(text.slice(0, 240));
       }
     };
     let netFails = 0;
     recognizer.onerror = (event) => {
-      const inElectron = /electron/i.test(navigator.userAgent);
-      if (event.error === "network" && !inElectron && netFails < 2) { netFails += 1; return; }
-      if (["not-allowed", "service-not-allowed", "audio-capture", "network"].includes(event.error)) {
-        const errors = {
-          "not-allowed": "Microphone blocked. Allow access in Edge/Chrome and try again.",
-          "service-not-allowed": "Browser speech recognition service is unavailable.",
-          "audio-capture": "No microphone detected. Check Windows microphone settings.",
-          network: inElectron ? "Voice recognition does not work inside the Electron window. Open http://127.0.0.1:5173 in Edge or Chrome for voice, or type your commands." : "Browser speech recognition could not reach its service. Check your internet connection. Text commands still work.",
-        };
-        micWantedRef.current = false;
-        setMicOn(false);
-        recognitionRef.current = null;
-        setListening(false);
-        setTranscript("");
-        setVoiceMessage(errors[event.error]);
-        report(errors[event.error]);
-      }
+      if (recognitionRef.current !== recognizer) return;
+      if (event.error === "network" && !desktop && netFails < 2) { netFails += 1; return; }
+      const errors = {
+        "not-allowed": desktop ? "Windows blocked microphone access. Check Settings → Privacy & security → Microphone." : "Microphone blocked. Allow access in your browser and try again.",
+        "service-not-allowed": desktop ? "Windows speech recognition could not start. You can still type a command." : "Browser speech recognition service is unavailable.",
+        "audio-capture": "Microphone unavailable. Check the input device and desktop app microphone access in Windows Settings.",
+        "language-not-supported": desktop ? "English (United States) speech recognition is unavailable. Check Windows Settings → Time & language → Speech." : "English (United States) speech recognition is unavailable in this browser.",
+        "local-recognition": "The offline speech engine stopped. Try enabling the microphone again or type a command.",
+        network: "Browser speech recognition could not reach its service. Check your internet connection. Text commands still work.",
+      };
+      const message = errors[event.error];
+      if (!message) return;
+      disableMicrophone();
+      setVoiceMessage(message);
+      report(message);
     };
     recognizer.onend = () => {
       if (recognitionRef.current !== recognizer) return;
@@ -1237,8 +1346,12 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
   const gestureHint = cameraError || (cameraState === "starting" ? "Starting the camera…"
     : cameraState === "ready" ? ({
       field: "Waiting for an open palm",
-      orb: "Palm detected · hold to arm voice wake",
-      armed: "Palm detected · voice wake armed",
+      orb: "Palm detected · forming the orb",
+      armed: "Palm detected · orb formed",
+      flat: "Flat hand · orb flattened into a disc",
+      fist: "Fist detected · orb charge building",
+      point: "Point detected · orb tracking your fingertip",
+      ring: "Peace sign · orbital ring engaged",
       pinched: "Particles scattered",
     })[gestureStatus] : "Hand trigger off");
   const githubStatusProps = {
@@ -1371,7 +1484,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
       <div className="starfield" aria-hidden="true" />
       {!awake ? (
         <main className="standby" data-gesture={gestureStatus}>
-          <ParticleOrb phase={orbPhase} control={orbControl} focusRef={orbStageRef} gesture={gestureStatus} />
+          <PlasmaOrb phase={orbPhase} control={orbControl} focusRef={orbStageRef} gesture={gestureStatus} />
           <header className="standby-header">
             <span className="standby-brand"><Radar size={22} aria-hidden="true" /> Personal command center</span>
             <span className="standby-state"><i aria-hidden="true" /> Standby</span>
@@ -1388,9 +1501,18 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
           </div>
           <section className="standby-console" aria-labelledby="standby-title">
             <h1 id="standby-title">AURORA<span>.</span></h1>
-            <p className="standby-phrase"><span>Wake phrase</span><strong>“Aurora, I’m here, wake up”</strong></p>
+            <p className="standby-phrase"><span>Wake phrase</span><strong>“{WAKE_PHRASE}”</strong></p>
+            <WakeTranscript
+              micOn={micOn}
+              listening={listening}
+              pending={Boolean(wakeAttempt?.pending)}
+              liveText={transcript}
+              finalText={wakeAttempt?.text || ""}
+              attempted={Boolean(wakeAttempt?.text)}
+              message={voiceMessage}
+            />
             <dl className="standby-guide" aria-label="Hand gestures">
-              <div data-current={gestureStatus === "orb" || gestureStatus === "armed"}>
+              <div data-current={gestureStatus === "orb" || gestureStatus === "armed" || gestureStatus === "flat" || gestureStatus === "fist" || gestureStatus === "point" || gestureStatus === "ring"}>
                 <Hand size={18} aria-hidden="true" />
                 <dt>Open palm</dt>
                 <dd>Form the orb</dd>
@@ -1417,11 +1539,11 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
             </div>
             {showWakeInput && (
               <form className="standby-entry" onSubmit={(e) => { e.preventDefault(); processCommand(wakeText); setWakeText(""); }}>
-                <input value={wakeText} onChange={(e) => setWakeText(e.target.value)} placeholder="Aurora, I'm here, wake up" aria-label="Wake phrase" autoFocus />
+                <input value={wakeText} onChange={(e) => setWakeText(e.target.value)} placeholder={WAKE_PHRASE} aria-label="Wake phrase" autoFocus />
                 <button type="submit" aria-label="Submit wake command"><ArrowRight size={19} /></button>
               </form>
             )}
-            <p role="status" className="standby-voice" data-live={listening}><i aria-hidden="true" />{speaking ? "Aurora is speaking" : transcript ? `Hearing: ${transcript}` : voiceMessage}</p>
+            <p role="status" className="standby-voice" data-live={listening}><i aria-hidden="true" />{speaking ? "Aurora is speaking" : voiceMessage}</p>
             <p className="standby-privacy"><LockKeyhole size={13} aria-hidden="true" /> Local hand tracking</p>
           </footer>
         </main>
@@ -1610,7 +1732,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
                       <label>Cisco progress (%)<input type="number" min="0" max="100" value={links.ciscoPercent} onChange={(e) => setLink("ciscoPercent", e.target.value)} placeholder="0-100" /></label>
                       <label>Cisco course or profile URL<input value={links.cisco} onChange={(e) => setLink("cisco", e.target.value)} placeholder="https://www.netacad.com/dashboard" /></label>
                       <label>LinkedIn profile URL<input value={links.linkedin} onChange={(e) => setLink("linkedin", e.target.value)} placeholder="https://www.linkedin.com/in/natasharemoto/?isSelfProfile=true" /></label>
-                      <label>Aurora voice<select value={links.voiceName} onChange={(e) => setLink("voiceName", e.target.value)}><option value="">Auto (female voice)</option>{voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select></label>
+                      <label>Aurora voice<select value={links.voiceName} onChange={(e) => setLink("voiceName", e.target.value)}><option value="">Auto (prefers female voice)</option>{links.voiceName && !voices.some((voice) => voice.name === links.voiceName) && <option value={links.voiceName}>{links.voiceName} (unavailable)</option>}{voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select></label>
                       <label className="wide">YouTube API key (optional, lets Aurora play any topic video herself)<input type="password" autoComplete="off" value={links.ytKey} onChange={(e) => setLink("ytKey", e.target.value)} placeholder="Paste your YouTube Data API key" /></label>
                       <label>Task reminders<select value={links.remindMin} onChange={(e) => setLink("remindMin", Number(e.target.value))}><option value={0}>Off</option><option value={15}>Every 15 min</option><option value={30}>Every 30 min</option><option value={60}>Every hour</option></select></label>
                     </div>
@@ -1621,7 +1743,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
                       <button onClick={() => say("Hello, I'm Aurora. This is how I'll sound every time.")}><Volume2 size={14} /> Test voice</button>
                       <button onClick={() => { if ("Notification" in window) Notification.requestPermission(); }}><Bell size={14} /> Enable notifications</button>
                     </div>
-                    <p className="fine-print tight">{voiceLabel ? `Voice in use: ${voiceLabel}.` : "No female English voice was found on this device. Install one in Windows Settings, Time & language, Speech, or pick a voice above."} </p>
+                    <p className="fine-print tight">{links.voiceName && links.voiceName !== voiceLabel ? `Using ${voiceLabel || "the system voice"} while ${links.voiceName} is unavailable.` : voiceLabel ? `Aurora speaks with ${voiceLabel}.` : "Aurora uses the system voice when an English voice is unavailable."}</p>
                     <p className="fine-print tight">Aurora stores the Cisco progress you enter and opens your Cisco and LinkedIn links. Reminders run while the app is open and after notifications are enabled.</p>
                   </section>
                 </>
@@ -1701,7 +1823,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
                     <Send size={17} />
                   </button>
                   <button type="button" className={`dock-btn ${showLog ? "on" : ""}`} onClick={() => setShowLog((v) => !v)} aria-label="Toggle conversation log" title="Conversation log"><Terminal size={17} /></button>
-                  <button type="button" className="dock-btn" onClick={() => { speechIdRef.current += 1; window.speechSynthesis?.cancel(); speakingRef.current = false; setSpeaking(false); setMuted((v) => !v); if (micWantedRef.current) resumeRecognition(); }} aria-label={muted ? "Unmute Aurora" : "Mute Aurora"} title={muted ? "Unmute" : "Mute"}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
+                  <button type="button" className="dock-btn" onClick={() => { stopSpeechOutput(); setMuted((v) => !v); if (micWantedRef.current) resumeRecognition(); }} aria-label={muted ? "Unmute Aurora" : "Mute Aurora"} title={muted ? "Unmute" : "Mute"}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
                 </form>
               </div>
             </main>

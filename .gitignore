@@ -10,4 +10,5 @@ dist
 *.p12
 *.pfx
 .aurora-workspace/
+/.aurora-whisper/
 /public/mediapipe/
