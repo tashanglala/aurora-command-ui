@@ -54,13 +54,36 @@ test("a gap between frames cannot satisfy the hold and coordinates stay on scree
   assert.equal(gesture.mode, "field");
 });
 
-test("stable hand poses expose richer orb shapes", () => {
+test("hand poses pick the orb shape after a short steady hold", () => {
   const gesture = createOrbGesture();
-  for (let now = 0; now <= 1000; now += 100) updateOrbGesture(gesture, open, now);
-  const flat = { ...open, flat: 0.8 };
-  updateOrbGesture(gesture, flat, 1100);
-  assert.equal(updateOrbGesture(gesture, flat, 1300).form, "flat");
-  const fist = { ...open, open: false, pinch: 0.1, fist: true };
-  updateOrbGesture(gesture, fist, 1400);
-  assert.equal(updateOrbGesture(gesture, fist, 1600).form, "fist");
+  const flat = { ...open, pose: "flat" };
+  const fist = { ...open, open: false, pinch: 0.1, pose: "fist" };
+  const point = { ...open, open: false, pinch: 0.8, pose: "point" };
+  updateOrbGesture(gesture, { ...open, pose: "open" }, 0);
+  updateOrbGesture(gesture, { ...open, pose: "open" }, 100);
+  assert.equal(gesture.mode, "orb");
+  assert.equal(gesture.shape, "sphere");
+  updateOrbGesture(gesture, flat, 150);
+  assert.equal(gesture.shape, "sphere");
+  updateOrbGesture(gesture, flat, 300);
+  assert.equal(gesture.shape, "disc");
+  updateOrbGesture(gesture, fist, 350);
+  updateOrbGesture(gesture, fist, 520);
+  assert.equal(gesture.shape, "core");
+  assert.equal(gesture.mode, "orb", "a fist is not a pinch");
+  assert.equal(gesture.burstId, 0);
+  updateOrbGesture(gesture, point, 560);
+  updateOrbGesture(gesture, point, 720);
+  assert.equal(gesture.shape, "ring");
+  updateOrbGesture(gesture, { ...open, pose: "other", open: false }, 760);
+  assert.equal(gesture.shape, "ring", "unknown poses keep the current shape");
+});
+
+test("a flat hand with the thumb tucked still forms the orb, and tilt stays in range", () => {
+  const gesture = createOrbGesture();
+  const flat = { ...open, pose: "flat", pinch: 0.3, yaw: 4, pitch: -4, roll: 9 };
+  updateOrbGesture(gesture, flat, 0);
+  updateOrbGesture(gesture, flat, 100);
+  assert.equal(gesture.mode, "orb");
+  assert.ok(Math.abs(gesture.yaw) <= 1.1 && Math.abs(gesture.pitch) <= 1.1 && Math.abs(gesture.roll) <= 1.4);
 });

@@ -1,105 +1,145 @@
-# AURORA AI — Focus Command Center
+<div align="center">
 
-A JARVIS-inspired desktop command center built with Electron, React, and Vite. Aurora starts in standby with a particle/plasma orb. Enable the microphone and say **“Aurora, I’m here, wake up”**, or type the phrase to wake the dashboard.
+# AURORA<span style="color:#45d9fa">.</span>
 
-## Requirements
+### Focus command center for the work in front of you
+
+Aurora is a Windows desktop companion built with Electron, React, and Vite. It combines a voice-controlled command center, a gesture-driven particle orb, a planner, a Second Brain, and GitHub focus tools in one local workspace.
+
+<a href="#run-locally">Run locally</a> · <a href="#what-aurora-does">What it does</a> · <a href="docs/aurora-project-workspace.md">Developer guide</a>
+
+<br />
+
+<img src="docs/aurora-readme-hero.svg" alt="Aurora particle orb and focus command center" width="100%" />
+
+<br />
+
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-071522?style=flat-square&logo=windows&logoColor=7de7ff)
+![React](https://img.shields.io/badge/React-18-071522?style=flat-square&logo=react&logoColor=7de7ff)
+![Vite](https://img.shields.io/badge/Vite-6-071522?style=flat-square&logo=vite&logoColor=7de7ff)
+![Electron](https://img.shields.io/badge/Electron-desktop-071522?style=flat-square&logo=electron&logoColor=7de7ff)
+![Tests](https://img.shields.io/badge/tests-29%20passing-071522?style=flat-square&logo=checkmarx&logoColor=72ebcf)
+
+</div>
+
+## What Aurora does
+
+| Area | What is here |
+| --- | --- |
+| Particle orb | Open palm forms a sphere; flat hand forms a disc; fist compresses the core; pointing hand forms a ring; pinch scatters the particles. |
+| Voice | Wake phrase recognition, live transcript feedback, local Whisper when installed, Windows speech fallback, browser fallback, and typed commands. |
+| Focus | Tasks, deadlines, study sessions, progress, and a GitHub next step you can add to the planner. |
+| Second Brain | Notes, reusable skills, linked entries, graph navigation, Markdown import, and context handoff to another AI. |
+| GitHub | Public activity comparison, repository focus suggestions, project import into Second Brain, and optional read-only private repository access. |
+| News and study | Numbered cyber and technology headlines, follow-up details by number, YouTube study sessions, pace, and streak tracking. |
+
+## Run locally
+
+### Requirements
+
 - Windows 10 or 11
-- Node.js 20.19+ or 22.12+ recommended (modern LTS)
-- VS Code
+- Node.js 20.19+ or 22.12+
+- VS Code recommended
 
-## Start in VS Code
-1. Extract the ZIP.
-2. Open the `aurora-command-ui` folder in VS Code.
-3. Open **Terminal > New Terminal**.
-4. Run `npm install`.
-5. Run `npm run dev`.
-6. Electron opens automatically. Leave the terminal running while using it.
+### Start the desktop app
+
+```powershell
+npm install
+npm run dev
+```
+
+Electron opens automatically. Leave the terminal running while you use the development app.
 
 ### Browser-only preview
-Run `npm run web`, then open http://127.0.0.1:5173 .
 
-### Build frontend
-Run `npm run build`. The built frontend goes to `dist/`. This does **not** create a Windows installer.
+```powershell
+npm run web
+```
 
-### Project workspace and background worker
+Then open `http://127.0.0.1:5173/` in a normal browser. The ChatGPT in-app browser cannot access Windows localhost servers.
 
-Run `npm run workspace` in a separate terminal to start the local API and worker queue. In Second Brain, select a saved GitHub project and choose **Index source**. [Project workspace setup, offline operation, approvals, and verification](docs/aurora-project-workspace.md)
+### Build the frontend
 
-## What works
-- Floating Aurora standby orb that listens for the wake phrase
-- Original-style intelligence overview after Aurora wakes
-- Planner drawer to add, complete, or delete tasks, deadlines, and goals
-- Task data is saved with browser/Electron `localStorage`
-- Aurora flashes task and deadline answers only after a question or command
-- Offline Whisper recognition in the desktop app when its model is installed, Windows speech as a fallback, browser speech recognition in supported browsers, and typed commands
-- A local Electron Ollama bridge for faster Companion and Second Brain replies without exposing the browser to cross-origin requests
-- A live wake transcript that shows the words Aurora detected and highlights wake-phrase matches
-- A PlasmaOrb standby renderer with open-palm formation, flat-hand disc mode, fist/point/peace states, and pinch scattering
-- Numbered news briefings with publisher details and links
-- A Second Brain library for notes and reusable workflows
-- GitHub activity comparisons and a project next step you can add to your planner
+```powershell
+npm run build
+```
 
-## Wake and commands to try
-- `Aurora, I’m here, wake up.` The desktop microphone also recognizes `Aurora, wake up. I’m here`. You can still type the shorter `Aurora, I’m here`.
-- `What is my deadline now?`
-- `What should I do next?`
-- `Show my open tasks`
-- `Aurora standby` to return to the floating Aurora screen
-- `Stop` to stop playback and close the current answer
+This creates `dist/`; it does not create a Windows installer.
 
-The Windows app uses the default input device. With Whisper installed, Aurora displays the microphone name while listening, and speech is transcribed locally from short clips held in memory. The wake matcher accepts common Whisper variants such as “I am,” “hear,” “wakeup,” and “Orora,” while rejecting unrelated sentences. If a wake attempt misses, **What Aurora heard** shows the recognizer’s transcription when available. The displayed text clears when you disable the microphone. Without Whisper, Aurora uses the Windows English desktop speech recognizer. Hand tracking controls the standby orb independently: hold an open palm to form the orb, flatten your hand to reshape it into a disc, then pinch to scatter the particles. Choose the speaking voice in **Projects & links → Aurora voice**. The available voices come from the current desktop app or browser.
+## Voice setup
 
-For Windows development builds, put the [whisper.cpp v1.8.6 x64 CPU release](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.8.6) executable `whisper-cli.exe`, its sibling DLLs, and [`ggml-base.en-q5_1.bin`](https://huggingface.co/ggerganov/whisper.cpp/blob/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-base.en-q5_1.bin) directly in the git-ignored `.aurora-whisper/` directory. Packaged builds use `resources/aurora-whisper/`.
+Enable the microphone, then say:
 
-### Follow up on the news
+> Aurora, I’m here, wake up.
 
-Say or type `What is the latest news?` and then `Give me more details about the news number 1`. You can also select a headline. Aurora uses the numbering from the displayed briefing and shows the publisher’s excerpt when the feed provides one. Use **Open original story** for the full article.
+Aurora displays the words it heard, so a missed wake phrase is visible instead of silent. The desktop build uses local Whisper when `.aurora-whisper/` contains the ignored Whisper runtime and model. Without Whisper, it falls back to the Windows English speech recognizer. Typed wake phrases remain available.
 
-### Use Second Brain across AI models
+## Orb gestures
 
-Open **Second Brain** or say `Show my Second Brain`. Save a note for reference or a skill for a workflow you want to repeat. Use **Import file** to bring in a Markdown note or `SKILL.md` as a draft. Review a skill before enabling it. Its Markdown instructions are used as prompt context when enabled. For enabled notes, Aurora retrieves short extracts related to the current question.
+- **Open palm** — gathers particles into the orb.
+- **Flat hand** — flattens the orb into a disc.
+- **Fist** — compresses the energy core.
+- **One finger** — forms the orbital ring.
+- **Pinch** — scatters the particles back into the field.
 
-The graph groups entries through shared tags. Write `[[Entry title]]` in an entry’s content to make a direct link. Drag to pan, scroll or pinch to zoom, and select a node to see its details. Search highlights matching entries. An empty library shows a labeled example that is separate from your saved entries.
+Without a camera, click the standby stage and press `1`–`4` to preview the shapes. Shift-click scatters the orb.
 
-Choose **Import GitHub projects** to add the public repositories owned by your GitHub profile as linked notes. The `github` tag joins them on the graph. Import again to pick up new repositories and keep any edits you made to earlier notes.
+## Second Brain and GitHub
 
-For AI replies, run [Ollama](https://ollama.com/) with a local model installed. In Second Brain, open **Aurora’s AI model**, select **Find models**, and choose a model or keep **Automatic**. Your saved entries stay available when the model changes. Try `Use my Second Brain to help me plan my portfolio release` with a related note enabled.
+Open **Second Brain** from the command bar or say `Show my Second Brain`. Save notes and skills, connect entries with `[[Entry title]]`, import Markdown, and import the public repositories owned by your GitHub profile as linked project notes.
 
-For another AI, open **Bring context to another AI**, select the entries to share, and copy or download the Markdown. An individual skill also has a **Download SKILL.md** action. Place the file in the folder Aurora names, under the receiving agent’s skill location. Copy any separate scripts or reference files your existing skill needs through that agent’s own setup. These handoffs are manual and do not sync between apps or devices. [Agent Skills format](https://agentskills.io/specification)
+In **Projects & links → GitHub focus**, add your username or profile URL. Aurora compares recent activity, identifies a practical improvement, and lets you add that next step to the planner. Private repository access is optional and uses a fine-grained read-only token held in memory for the session.
 
-### Connect GitHub and pick your next step
+## Project workspace
 
-Use the **Second Brain** and **GitHub status** shortcuts above the command box. Say or type `Aurora, open the Second Brain and my GitHub status` to open the graph with your GitHub report in its sidebar.
+The optional local worker indexes an approved project folder for Second Brain questions:
 
-In **Projects & links → GitHub focus**, confirm your username or profile URL and choose **Connect GitHub**. Aurora compares the GitHub activity returned for the latest seven days with the seven before and prioritizes an open item or documentation improvement in a current project. Open the supporting GitHub page or use **Add to planner**. Aurora saves the last public report on this device and shows when it was updated. Use **Refresh GitHub** to check for new activity. The improvement suggestions use repository activity, open work and documentation metadata.
+```powershell
+npm run workspace
+```
 
-Try `How is my GitHub progress?`, `What should I improve on GitHub?`, or `What should I do next on GitHub?`. To include private repositories, use **Connect private repositories** with a fine-grained GitHub token for the selected repositories and read-only permissions. The token and private data stay in memory for the session. [GitHub token setup](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)
+The workspace uses explicit indexing, file-size limits, secret filtering, and approval before a file is written. See the [project workspace guide](docs/aurora-project-workspace.md).
 
-## Latest system update · December 9, 2026
+## Useful commands
 
-- Installed the PlasmaOrb standby renderer and wired its flat-hand disc state into the Aurora status line.
-- Added live wake-word matching and visible detected-word feedback through `WakeTranscript`.
-- Added the local Ollama IPC bridge and Companion fast path, with request cancellation and model keep-alive support.
-- Added offline Whisper capture/transcription files for the packaged Windows app.
-- Added voice playback error and stall feedback so silent speech synthesis is visible in the UI.
+| Say or type | Result |
+| --- | --- |
+| `What are my tasks?` | Shows open work. |
+| `Show my deadlines` | Shows overdue and upcoming dates. |
+| `What is the latest news?` | Loads numbered headlines. |
+| `Give me more details about the news number 1` | Opens the first story details. |
+| `Open the Second Brain and my GitHub status` | Opens both focus views. |
+| `What should I do next on GitHub?` | Reads the current GitHub recommendation. |
+| `Aurora standby` | Returns to the orb screen. |
+| `Stop` | Stops playback and closes the active answer. |
 
-The current desktop archive is installed locally, but generated `dist/`, Whisper runtime files, MediaPipe assets, `.env` files, tokens, and private keys remain excluded by `.gitignore`.
+## Privacy and repository safety
 
-## Not yet connected
-- System calendar sync, background reminders, or Windows installer
+Aurora stores local tasks, notes, and preferences in the current Electron/browser profile. GitHub requests happen only when asked. Private GitHub tokens stay in memory for the session. `.env` files, tokens, private keys, generated output, Whisper assets, MediaPipe runtime files, and workspace data are excluded from version control.
 
-## Privacy and safety
-Aurora saves Second Brain entries in the current Electron or browser profile. It sends enabled skills and relevant, enabled notes to the selected local Ollama model for AI replies. News and GitHub use network requests when you ask for them. GitHub credentials go directly to GitHub. Aurora also loads its Google Fonts stylesheet when online.
+Review before pushing:
 
-## Files
-- `electron/main.cjs` — Electron window and desktop speech bridge
-- `src/main.jsx` — command behavior, local task state, and speech controls
-- `src/styles.css` — standby orb, original-style dashboard, planner drawer, and response animations
-- `index.html` — Vite entry point
+```powershell
+git status
+git diff --cached
+```
 
-## Next development phases
-1. Replace localStorage with SQLite via secure Electron IPC.
-2. Add streaming responses to the local Ollama integration.
-3. Add opt-in project folder selection with file size limits, secret filtering, and explicit user consent.
-4. Expand the selection of local speaking voices.
-5. Add scheduled Windows notifications, calendar, and weekly reports.
+## Current boundaries
+
+- A Windows installer is not packaged yet.
+- Full Google/Outlook OAuth is not connected; calendar feed support and OAuth wiring are planned.
+- Background reminder and native speech bridge modules are present but still need to be connected to the current renderer before release.
+
+## Project files
+
+- `src/main.jsx` — Aurora command flow, dashboard, tasks, voice controls, Second Brain, GitHub, and news.
+- `src/ParticleOrb.jsx` — particle renderer and gesture-driven orb shapes.
+- `src/handTrigger.js` and `src/orbGesture.js` — camera landmarks and stabilized gesture state.
+- `src/SecondBrain.jsx` and `src/BrainMap.jsx` — notes, skills, graph, and handoff UI.
+- `src/learning.js` — study path, news, local AI transport, and progress helpers.
+- `electron/main.cjs` — Electron window and native bridges.
+- `docs/` — system updates and project workspace documentation.
+
+## License
+
+Private project. Add a license before distributing Aurora publicly.

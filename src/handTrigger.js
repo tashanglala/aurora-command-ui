@@ -14,30 +14,43 @@ const probe = async (url, signal) => {
 };
 const fail = (code, message) => Object.assign(new Error(message), { code });
 
-const clamp01 = (value) => Math.min(1, Math.max(0, value));
-
-/** 21 landmarks -> mirrored hand pose data used by the orb renderer. */
-export function readHand(lm, aspect = 4 / 3) {
+/**
+ * 21 landmarks -> everything the orb needs, all mirrored like a mirror:
+ *   open / pinch / x, y (palm) / px, py (pinch point)           (original trigger values)
+ *   pose    "open" | "flat" | "fist" | "point" | "other"       (which shape the orb should take)
+ *   spread  0 fingers together .. 1 fingers fanned wide
+ *   roll    hand rotation in the image plane (radians, 0 = fingers up)
+ *   yaw/pitch  how far the palm is tilted away from the camera (radians)
+ *   size    hand size in the image (bigger = closer to the camera)
+ */
+export function readHand(lm) {
   const size = dist(lm[0], lm[9]) || 0.1;
   const tips = [8, 12, 16, 20], knuckles = [6, 10, 14, 18];
-  const fingers = tips.map((tip, i) => dist(lm[tip], lm[0]) > dist(lm[knuckles[i]], lm[0]) * 1.15);
-  const extended = fingers.filter(Boolean).length;
+  const up = tips.map((tip, i) => dist(lm[tip], lm[0]) > dist(lm[knuckles[i]], lm[0]) * 1.15);
+  const extended = up.filter(Boolean).length;
   const pinch = Math.min(1, dist(lm[4], lm[8]) / (size * 1.2));
-  const sq = (a, b) => Math.hypot((a.x - b.x) * aspect, a.y - b.y);
-  const palmLength = sq(lm[0], lm[9]) || 0.001;
-  const knuckleWidth = sq(lm[5], lm[17]) || 0.001;
-  const flat = clamp01((1.25 - palmLength / knuckleWidth) / 0.7);
-  const roll = Math.atan2(-(lm[9].x - lm[0].x) * aspect, -(lm[9].y - lm[0].y));
-  const spread = clamp01((sq(lm[8], lm[20]) / knuckleWidth - 1.1) / 1.1);
+
+  // Gap between neighbouring fingertips, relative to palm length.
+  const gap = (dist(lm[8], lm[12]) + dist(lm[12], lm[16]) + dist(lm[16], lm[20])) / 3 / size;
+  const spread = Math.min(1, Math.max(0, (gap - 0.22) / 0.30));
+
+  const together = extended === 4 && spread < 0.3;
+  const fist = extended === 0;
+  const point = up[0] && !up[1] && !up[2] && !up[3];
+  const pose = together ? "flat" : extended === 4 ? "open" : fist ? "fist" : point ? "point" : "other";
+
+  // Palm normal from wrist -> index knuckle and wrist -> pinky knuckle (x mirrored like the picture).
+  const a = [-(lm[5].x - lm[0].x), lm[5].y - lm[0].y, lm[5].z - lm[0].z];
+  const b = [-(lm[17].x - lm[0].x), lm[17].y - lm[0].y, lm[17].z - lm[0].z];
+  let nx = a[1] * b[2] - a[2] * b[1], ny = a[2] * b[0] - a[0] * b[2], nz = a[0] * b[1] - a[1] * b[0];
+  if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+  const nzAbs = Math.max(nz, 1e-4);
+  const yaw = Math.atan2(nx, nzAbs), pitch = Math.atan2(ny, nzAbs);
+  const roll = Math.atan2(-(lm[9].x - lm[0].x), -(lm[9].y - lm[0].y));
+
   return {
-    open: extended === 4 && pinch > 0.35, pinch,
-    x: 1 - lm[9].x, y: lm[9].y,
-    px: 1 - (lm[4].x + lm[8].x) / 2, py: (lm[4].y + lm[8].y) / 2,
-    fist: extended === 0,
-    point: fingers[0] && !fingers[1] && !fingers[2] && !fingers[3],
-    peace: fingers[0] && fingers[1] && !fingers[2] && !fingers[3],
-    flat, roll, size: palmLength, spread,
-    tipX: 1 - lm[8].x, tipY: lm[8].y,
+    open: extended === 4 && (pinch > 0.35 || together), pinch, pose, spread, roll, yaw, pitch, size,
+    x: 1 - lm[9].x, y: lm[9].y, px: 1 - (lm[4].x + lm[8].x) / 2, py: (lm[4].y + lm[8].y) / 2,
   };
 }
 
@@ -103,7 +116,7 @@ export async function startHandTracking(video, onFrame, { signal } = {}) {
     if (video.readyState >= 2 && video.currentTime !== lastTime) {
       lastTime = video.currentTime;
       const landmarks = landmarker.detectForVideo(video, performance.now()).landmarks?.[0];
-      onFrame(landmarks ? { present: true, ...readHand(landmarks, video.videoWidth / video.videoHeight || 4 / 3) } : { present: false });
+      onFrame(landmarks ? { present: true, ...readHand(landmarks) } : { present: false });
     }
     if (!stopped) raf = requestAnimationFrame(loop);
   };

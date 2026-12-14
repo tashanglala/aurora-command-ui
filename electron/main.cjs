@@ -1,19 +1,35 @@
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeImage } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("node:url");
 const { createWindowsSpeech } = require("./windows-speech.cjs");
 const { createWhisper } = require("./whisper.cjs");
 const { identifyYouTubeEmbeds } = require("./youtube.cjs");
 const { createOllamaBridge } = require("./ollama.cjs");
+const { createReminderService } = require("./reminders.cjs");
+const { createWindowsTts } = require("./tts.cjs");
 
 let mainWindow;
 const indexPath = path.join(__dirname, "../dist/index.html");
 const desktopUrl = app.isPackaged ? pathToFileURL(indexPath).href : "http://127.0.0.1:5173/";
 const windowsSpeech = createWindowsSpeech();
 const ollama = createOllamaBridge();
+const tts = createWindowsTts();
 const whisper = createWhisper(app.isPackaged
   ? path.join(process.resourcesPath, "aurora-whisper")
   : path.join(__dirname, "../.aurora-whisper"));
+let reminders;
+
+ipcMain.handle("aurora-reminders:sync", (event, payload) => {
+  if (!isDesktopFrame(event.sender, event.senderFrame)) throw new Error("Reminders are only available in the Aurora window.");
+  reminders?.sync(payload);
+  return true;
+});
+
+ipcMain.handle("aurora-reminders:clear", (event) => {
+  if (!isDesktopFrame(event.sender, event.senderFrame)) throw new Error("Reminders are only available in the Aurora window.");
+  reminders?.sync({ enabled: false, intervalMin: 0, tasks: [] });
+  return true;
+});
 
 function isDesktopFrame(contents, frame) {
   return mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents &&
@@ -61,8 +77,18 @@ ipcMain.on("aurora-ollama:cancel", (event, id) => {
   if (isDesktopFrame(event.sender, event.senderFrame)) ollama.cancel(id);
 });
 
+ipcMain.handle("aurora-tts:speak", (event, text, voiceName) => {
+  if (!isDesktopFrame(event.sender, event.senderFrame)) throw new Error("Speech is only available in the Aurora window.");
+  return tts.speak(text, voiceName);
+});
+
+ipcMain.on("aurora-tts:stop", (event) => {
+  if (isDesktopFrame(event.sender, event.senderFrame)) tts.stop();
+});
+
 function stopDesktopRequests() {
   windowsSpeech.stop();
+  tts.stop();
   whisper.cancel();
   ollama.cancelAll();
 }
@@ -74,6 +100,9 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     backgroundColor: "#040812",
+    // Do not show the packaged executable's unrelated default icon in the
+    // Windows title bar. Aurora's identity is rendered by the dashboard UI.
+    icon: nativeImage.createEmpty(),
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
@@ -100,6 +129,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  reminders = createReminderService(app.getPath("userData"));
   createWindow();
 
   app.on("activate", () => {
@@ -111,4 +141,4 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", stopDesktopRequests);
+app.on("before-quit", () => { reminders?.stop(); stopDesktopRequests(); });

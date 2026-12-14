@@ -10,9 +10,17 @@ if (window.top === window) {
       return () => ipcRenderer.removeListener("aurora-ollama:event", onResponse);
     },
   });
+  contextBridge.exposeInMainWorld("auroraReminders", {
+    sync: (payload) => ipcRenderer.invoke("aurora-reminders:sync", payload),
+    clear: () => ipcRenderer.invoke("aurora-reminders:clear"),
+  });
 }
 
 if (process.platform === "win32" && window.top === window) {
+  contextBridge.exposeInMainWorld("auroraTts", {
+    speak: (text, voiceName) => ipcRenderer.invoke("aurora-tts:speak", text, voiceName),
+    stop: () => ipcRenderer.send("aurora-tts:stop"),
+  });
   contextBridge.exposeInMainWorld("auroraSpeech", {
     hasWhisper: () => ipcRenderer.invoke("aurora-whisper:available"),
     transcribe: (audio, mode) => ipcRenderer.invoke("aurora-whisper:transcribe", audio, mode),

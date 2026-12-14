@@ -6,6 +6,7 @@ import {
   LayoutDashboard, LockKeyhole, Mic, MicOff, Minimize2, Moon, Plus, Power, Radar,
   Send, Shield, ShieldCheck, Sparkles, Terminal, Trash2, Volume2, VolumeX,
   X, BookOpen, BrainCircuit, ExternalLink, Flame, GitBranch, Link2, PlayCircle, RefreshCw,
+  Disc, Grab, Orbit, Pointer,
 } from "lucide-react";
 import {
   CURRICULUM, STORE, levelProgress, load, pickNext,
@@ -23,10 +24,10 @@ import { createOrbGesture, updateOrbGesture } from "./orbGesture.js";
 import "./standby.css";
 import HoloOrb from "./HoloOrb.jsx";
 import NewsGlobe from "./NewsGlobe.jsx";
-import PlasmaOrb from "./PlasmaOrb.jsx";
-import WakeTranscript from "./WakeTranscript.jsx";
+import ParticleOrb from "./ParticleOrb.jsx";
 import JarvisRings from "./JarvisRings.jsx";
 import SecondBrain from "./SecondBrain.jsx";
+import { TaskQueue, DeadlineTimeline, ProgressTelemetry, WordCard } from "./HudPanels.jsx";
 import ProjectWorkspace from "./ProjectWorkspace.jsx";
 import { classifyProjectCommand, useProjectWorkspace } from "./projectWorkspace.js";
 import { buildBrainContext, MODEL_KEY, readBrain, saveBrain } from "./brain.js";
@@ -129,9 +130,9 @@ function dueTag(task, today) {
   return [`IN ${d}D`, "later"];
 }
 
-function HudFrame({ title, tag, onClose, persistent, children }) {
+function HudFrame({ title, tag, onClose, persistent, variant, children }) {
   return (
-    <section className="hud-card">
+    <section className={`hud-card${variant ? ` hud-v-${variant}` : ""}`}>
       <i className="hud-corner tr" /><i className="hud-corner bl" /><span className="hud-scan" />
       <div className="hud-head"><span>// {title}</span><span className="hud-tag">{tag}<button type="button" onClick={onClose} aria-label="Dismiss"><X size={12} /></button></span></div>
       {children}
@@ -173,12 +174,15 @@ function trendPath(values) {
   return values.map((v, i) => `${i ? "L" : "M"}${(i / 6) * 200},${52 - (v / max) * 46}`).join(" ");
 }
 
+const ORB_SHAPE_HINT = { sphere: "sphere", disc: "flat disc", core: "dense core", ring: "ring" };
+
 function App() {
   const [awake, setAwake] = useState(false);
   const awakeRef = useRef(awake);
   awakeRef.current = awake;
   const [handOn, setHandOn] = useState(() => load("aurora.v2.hand", false));
   const [gestureStatus, setGestureStatus] = useState("field");
+  const [orbShape, setOrbShape] = useState("sphere");
   const [cameraState, setCameraState] = useState("off");
   const [cameraError, setCameraError] = useState("");
   const orbControl = useRef(createOrbGesture());
@@ -458,15 +462,7 @@ function App() {
     if (opts.segments) clearCaption();
     else showCaption(text);
     const synth = window.speechSynthesis;
-    const Utterance = window.SpeechSynthesisUtterance;
-    if (mutedRef.current) {
-      setVoiceMessage("Voice output is muted. Turn the speaker back on to hear Aurora.");
-      return;
-    }
-    if (!synth || typeof Utterance !== "function") {
-      setVoiceMessage("Voice output is unavailable in this window. The reply is shown on screen.");
-      return;
-    }
+    if (mutedRef.current || !synth || !window.SpeechSynthesisUtterance) return;
     const wantedVoice = links.voiceName;
     const id = speechIdRef.current + 1;
     speechIdRef.current = id;
@@ -493,7 +489,7 @@ function App() {
       if (speechIdRef.current !== id) return;
       if (index >= chunks.length) { finish(); return; }
       const chunk = chunks[index++];
-      const utterance = new Utterance(chunk.text);
+      const utterance = new SpeechSynthesisUtterance(chunk.text);
       if (opts.onSegmentStart) {
         utterance.onstart = () => {
           if (speechIdRef.current !== id || chunk.segmentIndex === activeSegment) return;
@@ -508,18 +504,14 @@ function App() {
       utterance.onend = next;
       utterance.onerror = (event) => {
         if (event.error === "interrupted" || event.error === "canceled") { finish(); return; }
-        setVoiceMessage(`Voice output error${event.error ? ` (${event.error})` : ""}. The reply is still shown on screen.`);
-        finish();
+        next();
       };
       utteranceRef.current = utterance; // keep a reference so the browser can't garbage-collect it mid-speech
       try { synth.resume(); synth.speak(utterance); }
       catch { finish(); }
     };
     watchdog = setTimeout(() => {
-      if (speechIdRef.current === id) {
-        setVoiceMessage("Voice output stalled. The reply is still shown on screen.");
-        stopSpeechOutput();
-      }
+      if (speechIdRef.current === id) stopSpeechOutput();
     }, Math.min(120000, 5000 + text.length * 90));
     setTimeout(async () => {
       if (speechIdRef.current !== id) return;
@@ -533,6 +525,7 @@ function App() {
   useEffect(() => {
     orbControl.current = { ...createOrbGesture(), burstId: orbControl.current.burstId };
     setGestureStatus("field");
+    setOrbShape("sphere");
     if (awake || !handOn || !videoRef.current) {
       setCameraState("off");
       return;
@@ -540,17 +533,20 @@ function App() {
     const controller = new AbortController();
     const { signal } = controller;
     let status = "field";
+    let shape = "sphere";
     setCameraState("starting");
     startHandTracking(videoRef.current, (frame) => {
       if (signal.aborted) return;
       const gesture = orbControl.current;
       updateOrbGesture(gesture, frame, performance.now());
-      const next = gesture.mode === "orb"
-        ? (gesture.form === "flat" ? "flat" : gesture.form === "fist" ? "fist" : gesture.form === "point" ? "point" : gesture.form === "ring" ? "ring" : gesture.armed ? "armed" : "orb")
-        : gesture.mode;
+      const next = gesture.mode === "orb" && gesture.armed ? "armed" : gesture.mode;
       if (next !== status) {
         status = next;
         setGestureStatus(next);
+      }
+      if (gesture.shape !== shape) {
+        shape = gesture.shape;
+        setOrbShape(shape);
       }
     }, { signal }).then(() => {
       if (!signal.aborted) setCameraState("ready");
@@ -1342,18 +1338,19 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
     if (micWantedRef.current) disableMicrophone();
     else enableMicrophone();
   };
+  const heardWords = transcript || wakeAttempt?.text;
+  let heardMessage = "Say the wake phrase to see the words here.";
+  if (heardWords) heardMessage = `“${heardWords}”`;
+  else if (wakeAttempt?.pending) heardMessage = "Checking what you said…";
+  else if (wakeAttempt) heardMessage = "I heard speech but couldn’t make out the words.";
   const orbPhase = speaking ? "speaking" : thinking ? "speaking" : listening ? "listening" : awake ? "awake" : "sleep";
   const gestureHint = cameraError || (cameraState === "starting" ? "Starting the camera…"
     : cameraState === "ready" ? ({
       field: "Waiting for an open palm",
       orb: "Palm detected · forming the orb",
-      armed: "Palm detected · orb formed",
-      flat: "Flat hand · orb flattened into a disc",
-      fist: "Fist detected · orb charge building",
-      point: "Point detected · orb tracking your fingertip",
-      ring: "Peace sign · orbital ring engaged",
+      armed: `Orb formed · ${ORB_SHAPE_HINT[orbShape] || "sphere"}`,
       pinched: "Particles scattered",
-    })[gestureStatus] : "Hand trigger off");
+    })[gestureStatus] : "Hand trigger off · click the stage to try the orb");
   const githubStatusProps = {
     github: gh, status: ghStatus, busy: ghBusy, onAdd: addGithubTask, added: githubTaskAdded,
     onRefresh: githubUsername(links.github) || gh?.privateSession ? () => refreshGithub() : undefined,
@@ -1362,7 +1359,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
 
   const renderHud = () => {
     if (!hud) return null;
-    const frame = (title, tag, body) => <HudFrame key={hud.key} title={title} tag={tag} persistent={isPersistentHud(hud.type)} onClose={() => { stopSpeaking(); closeHud(); }}>{body}</HudFrame>;
+    const frame = (title, tag, body) => <HudFrame key={hud.key} variant={hud.type === "tasks" ? (hud.mode === "done" ? "done" : "tasks") : hud.type} title={title} tag={tag} persistent={isPersistentHud(hud.type)} onClose={() => { stopSpeaking(); closeHud(); }}>{body}</HudFrame>;
     if (hud.type === "news-detail") {
       const { item, number } = hud;
       const date = item.time ? new Date(item.time) : null;
@@ -1415,35 +1412,15 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
         const done = hud.mode === "done";
         const list = done ? finishedToday : planList;
         return frame(done ? "COMPLETED TODAY" : "OPEN TASKS", `${list.length} ${done ? "DONE" : "OPEN"}`,
-          <div className="hud-body">{list.length ? <>{taskRows(list)}{more(list)}</> : <p className="hud-empty">{done ? "NOTHING COMPLETED YET TODAY" : "ALL CLEAR · NO OPEN TASKS"}</p>}</div>);
+          <TaskQueue tasks={list} done={done} today={today} onComplete={toggleTask} />);
       }
       case "deadlines": {
-        const urgent = [...overdue, ...dueToday].sort(byDue);
-        const upcoming = pending.filter((t) => t.due && t.due > today).sort(byDue).slice(0, 3);
         return frame("DEADLINES", `${overdue.length} OVERDUE · ${dueToday.length} TODAY`,
-          <div className="hud-body">
-            {urgent.length ? taskRows(urgent) : <p className="hud-empty">NOTHING OVERDUE OR DUE TODAY</p>}
-            {upcoming.length > 0 && <><p className="hud-sub">NEXT UP</p>{taskRows(upcoming)}</>}
-          </div>);
+          <DeadlineTimeline tasks={tasks} today={today} onComplete={toggleTask} />);
       }
       case "progress": {
-        const circ = 2 * Math.PI * 52;
         return frame("PROGRESS", "LIVE",
-          <div className="hud-body hud-progress">
-            <svg viewBox="0 0 120 120" className="hud-gauge" role="img" aria-label={`${progress} percent complete`}>
-              <circle cx="60" cy="60" r="52" className="g-track" />
-              <circle cx="60" cy="60" r="52" className="g-fill" strokeDasharray={`${(progress / 100) * circ} ${circ}`} transform="rotate(-90 60 60)" />
-              <text x="60" y="68" textAnchor="middle">{progress}%</text>
-            </svg>
-            <div className="hud-stats">
-              <div><span>COMPLETED</span><strong>{finished.length}</strong></div>
-              <div><span>OPEN</span><strong>{pending.length}</strong></div>
-              <div><span>OVERDUE</span><strong className={overdue.length ? "warn" : ""}>{overdue.length}</strong></div>
-              <div><span>STUDY VIDEOS</span><strong>{stats.total}</strong></div>
-              <div><span>STREAK</span><strong>{stats.streak}D</strong></div>
-              {links.ciscoCourse && <div><span>CISCO</span><strong>{links.ciscoPercent || 0}%</strong></div>}
-            </div>
-          </div>);
+          <ProgressTelemetry progress={progress} finished={finished} pending={pending} overdue={overdue} stats={stats} today={today} ciscoPercent={links.ciscoCourse ? (links.ciscoPercent || 0) : undefined} />);
       }
       case "pace":
         return frame("STUDY PACE", levelInfo.current ? levelInfo.current.name.toUpperCase() : "ALL LEVELS DONE",
@@ -1459,7 +1436,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
           </div>);
       case "word":
         return frame("WORD OF THE DAY", todayLabel.toUpperCase(),
-          <div className="hud-body hud-word"><h3>{word.word}</h3><p className="hud-meaning">{word.meaning}</p><p className="hud-line">{word.line}</p></div>);
+          <WordCard word={word} today={today} onSpeak={() => say(`${word.word}. ${word.meaning} ${word.line}`)} />);
       case "repos": {
         const isStatus = hud.intent === "progress";
         return frame(isStatus ? "GitHub status" : "GitHub focus", gh ? `@${gh.user}` : ghBusy ? "Loading" : "GitHub",
@@ -1484,7 +1461,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
       <div className="starfield" aria-hidden="true" />
       {!awake ? (
         <main className="standby" data-gesture={gestureStatus}>
-          <PlasmaOrb phase={orbPhase} control={orbControl} focusRef={orbStageRef} gesture={gestureStatus} />
+          <ParticleOrb phase={orbPhase} control={orbControl} focusRef={orbStageRef} gesture={gestureStatus} />
           <header className="standby-header">
             <span className="standby-brand"><Radar size={22} aria-hidden="true" /> Personal command center</span>
             <span className="standby-state"><i aria-hidden="true" /> Standby</span>
@@ -1502,25 +1479,42 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
           <section className="standby-console" aria-labelledby="standby-title">
             <h1 id="standby-title">AURORA<span>.</span></h1>
             <p className="standby-phrase"><span>Wake phrase</span><strong>“{WAKE_PHRASE}”</strong></p>
-            <WakeTranscript
-              micOn={micOn}
-              listening={listening}
-              pending={Boolean(wakeAttempt?.pending)}
-              liveText={transcript}
-              finalText={wakeAttempt?.text || ""}
-              attempted={Boolean(wakeAttempt?.text)}
-              message={voiceMessage}
-            />
+            {micOn && (
+              <div className="standby-heard" role="status" aria-atomic="true" data-has-words={Boolean(heardWords)}>
+                <span>What Aurora heard</span>
+                <p>{heardMessage}</p>
+              </div>
+            )}
             <dl className="standby-guide" aria-label="Hand gestures">
-              <div data-current={gestureStatus === "orb" || gestureStatus === "armed" || gestureStatus === "flat" || gestureStatus === "fist" || gestureStatus === "point" || gestureStatus === "ring"}>
+              <div data-current={(gestureStatus === "orb" || gestureStatus === "armed") && orbShape === "sphere"}>
                 <Hand size={18} aria-hidden="true" />
                 <dt>Open palm</dt>
                 <dd>Form the orb</dd>
+              </div>
+              <div data-current={(gestureStatus === "orb" || gestureStatus === "armed") && orbShape === "disc"}>
+                <Disc size={18} aria-hidden="true" />
+                <dt>Flat hand</dt>
+                <dd>Flatten into a disc</dd>
+              </div>
+              <div data-current={(gestureStatus === "orb" || gestureStatus === "armed") && orbShape === "core"}>
+                <Grab size={18} aria-hidden="true" />
+                <dt>Fist</dt>
+                <dd>Collapse to a core</dd>
+              </div>
+              <div data-current={(gestureStatus === "orb" || gestureStatus === "armed") && orbShape === "ring"}>
+                <Pointer size={18} aria-hidden="true" />
+                <dt>One finger</dt>
+                <dd>Open into a ring</dd>
               </div>
               <div data-current={gestureStatus === "pinched"}>
                 <Minimize2 size={18} aria-hidden="true" />
                 <dt>Pinch</dt>
                 <dd>Scatter the particles</dd>
+              </div>
+              <div data-current={gestureStatus === "orb" || gestureStatus === "armed"}>
+                <Orbit size={18} aria-hidden="true" />
+                <dt>Tilt · turn · move</dt>
+                <dd>Steer the orb live</dd>
               </div>
             </dl>
           </section>

@@ -10,6 +10,8 @@ The desktop app can use local Whisper recognition through Electron. The standby 
 
 Voice playback reports muted, unavailable, synthesis-error, and stalled-output states in the UI. Typed wake commands remain available when the microphone is disabled.
 
+On Windows desktop builds, spoken replies now use a native `System.Speech` fallback first. This avoids silent Chromium voice output while preserving the selected voice when Windows has a matching voice installed.
+
 ## Companion and Second Brain
 
 Companion replies use a short local Ollama prompt, a warm model, a 15-second request deadline, and first-sentence completion for faster spoken feedback. The Electron Ollama bridge keeps local requests on `127.0.0.1` and supports cancellation when a request or window closes.
@@ -19,6 +21,12 @@ Companion replies use a short local Ollama prompt, a warm model, a 15-second req
 GitHub status can compare recent activity, suggest an improvement, and add the next step to the planner. Public repository data is fetched only when requested. Private repository access uses a read-only fine-grained token held in memory for the session.
 
 The repository excludes `.env` files, tokens, private keys, generated `dist/` output, local Whisper assets, MediaPipe runtime files, and workspace data. Review `git diff --cached` before pushing.
+
+## Reminders and calendar
+
+Task reminders are now synchronized to the Electron main process. Windows notifications continue on the configured interval while Aurora is minimized, instead of depending on the visible dashboard timer. The reminder snapshot is stored in the Electron user-data folder and contains task titles, dates, and completion state only.
+
+Projects & links now includes a provider-neutral calendar feed connection. Paste a private Google Calendar or Outlook `.ics` feed URL, choose the provider, and use **Sync calendar** to show upcoming events. Full OAuth account access still requires a provider choice and desktop OAuth credentials; no calendar token is stored by this feed-based connection.
 
 ## Verification
 

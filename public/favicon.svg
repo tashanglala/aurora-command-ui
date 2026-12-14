@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Aurora orb mark">
+  <defs>
+    <radialGradient id="core" cx="50%" cy="45%" r="60%">
+      <stop offset="0" stop-color="#f2fdff"/>
+      <stop offset=".22" stop-color="#7be9ff"/>
+      <stop offset="1" stop-color="#0b6f9e" stop-opacity=".08"/>
+    </radialGradient>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="2.2" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#061522"/>
+  <g fill="none" stroke-linecap="round" filter="url(#glow)">
+    <ellipse cx="32" cy="32" rx="23" ry="10" transform="rotate(-28 32 32)" stroke="#42d8ff" stroke-width="1.8"/>
+    <ellipse cx="32" cy="32" rx="23" ry="10" transform="rotate(28 32 32)" stroke="#8beeff" stroke-width="1.2" opacity=".8"/>
+    <circle cx="32" cy="32" r="14" stroke="#38c8f4" stroke-width="1.5" opacity=".9"/>
+  </g>
+  <circle cx="32" cy="32" r="8" fill="url(#core)" filter="url(#glow)"/>
+  <circle cx="32" cy="32" r="2.2" fill="#ffffff"/>
+  <circle cx="50" cy="24" r="2" fill="#a7f4ff"/>
+  <circle cx="16" cy="41" r="1.5" fill="#5be1ff"/>
+</svg>
