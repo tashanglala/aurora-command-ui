@@ -64,7 +64,20 @@ Then open `http://127.0.0.1:5173/` in a normal browser. The ChatGPT in-app brows
 npm run build
 ```
 
-This creates `dist/`; it does not create a Windows installer.
+This creates `dist/`, the frontend used by the desktop shell.
+
+To create the Windows app files:
+
+```bash
+npm run dist:win
+```
+
+The generated files are written to `release/` (ignored by Git):
+
+- `Aurora-AI-Portable-1.0.0-x64.exe` — launch directly without installing.
+- `Aurora-AI-Installer-1.0.0-x64.exe` — optional installer target when NSIS packaging is available.
+
+The portable app is the simplest way to keep Aurora on a laptop. It does not require Vercel or a browser tab.
 
 ## Voice setup
 
@@ -126,9 +139,9 @@ git diff --cached
 
 ## Current boundaries
 
-- A Windows installer is not packaged yet.
+- A Windows installer target is configured; builds without a signing certificate may show the normal Windows SmartScreen warning.
 - Full Google/Outlook OAuth is not connected; calendar feed support and OAuth wiring are planned.
-- Background reminders are still limited to the Aurora process; the native speech bridge is connected for desktop output, but a packaged Windows installer is not included yet.
+- Background reminders are still limited to the Aurora process; the native speech bridge is connected for desktop output.
 
 ## Project files
 
