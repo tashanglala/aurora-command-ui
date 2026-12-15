@@ -356,15 +356,23 @@ function App() {
   useEffect(() => () => { clearTimeout(hudTimerRef.current); clearTimeout(captionTimerRef.current); }, []);
   useEffect(() => {
     const synth = window.speechSynthesis;
-    if (!synth) return undefined;
+    const desktopTts = window.auroraTts;
+    // Electron uses the Windows Speech API for reliable output. Keep the
+    // browser voice catalog only for web preview/fallback mode.
+    if (!synth && !desktopTts) return undefined;
     const refresh = () => {
+      if (!synth) {
+        setVoices([]);
+        setVoiceLabel("Windows Speech");
+        return;
+      }
       const list = synth.getVoices();
       setVoices(list.filter((v) => /^en/i.test(v.lang)));
-      setVoiceLabel(chooseVoice(list, links.voiceName)?.name || "");
+      setVoiceLabel(chooseVoice(list, links.voiceName)?.name || (desktopTts ? "Windows Speech" : ""));
     };
     refresh();
-    synth.addEventListener("voiceschanged", refresh);
-    return () => synth.removeEventListener("voiceschanged", refresh);
+    synth?.addEventListener("voiceschanged", refresh);
+    return () => synth?.removeEventListener("voiceschanged", refresh);
   }, [links.voiceName]);
   useEffect(() => { mutedRef.current = muted; }, [muted]);
   useEffect(() => () => {
@@ -376,6 +384,7 @@ function App() {
     newsRequestRef.current?.abort();
     watchRequestRef.current?.abort();
     window.speechSynthesis?.cancel();
+    window.auroraTts?.stop?.();
   }, []);
 
   function report(text, author = "aurora", link) {
@@ -437,6 +446,7 @@ function App() {
     if (window.speechSynthesis) {
       try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
     }
+    try { window.auroraTts?.stop?.(); } catch { /* ignore */ }
     finishSpeechPresentation();
     speakingRef.current = false;
     lastSpokenAtRef.current = Date.now();
@@ -456,22 +466,72 @@ function App() {
     setBlockedLink(null);
   }
 
+  function testAudio() {
+    // A short, explicit test makes Windows permissions/device problems
+    // diagnosable before the user relies on wake phrases or long answers.
+    say("Aurora audio test complete. If you cannot hear this, check the Windows output device and app volume.");
+  }
+
   function say(text, link, opts = {}) {
     finishSpeechPresentation();
     report(text, "aurora", link);
     if (opts.segments) clearCaption();
     else showCaption(text);
     const synth = window.speechSynthesis;
-    if (mutedRef.current || !synth || !window.SpeechSynthesisUtterance) return;
+    const desktopTts = window.auroraTts;
+    if (mutedRef.current || (!synth && !desktopTts)) return;
     const wantedVoice = links.voiceName;
     const id = speechIdRef.current + 1;
     speechIdRef.current = id;
-    synth.cancel();
+    if (desktopTts) {
+      try { desktopTts.stop?.(); } catch { /* ignore */ }
+    } else {
+      try { synth.cancel(); } catch { /* ignore */ }
+    }
     speechPresentationRef.current = opts.onFinish ?? null;
     speakingRef.current = true;
     setSpeaking(true);
     clearTimeout(restartTimerRef.current);
     const chunks = speechChunks(opts.segments ?? [text]);
+
+    // Installed Aurora: use System.Speech directly instead of Chromium's
+    // speechSynthesis, which can report success while remaining silent on
+    // Windows when the renderer has no active audio endpoint.
+    if (desktopTts?.speak) {
+      let index = 0;
+      const finishDesktop = () => {
+        if (speechIdRef.current !== id) return;
+        finishSpeechPresentation();
+        speakingRef.current = false;
+        lastSpokenAtRef.current = Date.now();
+        setSpeaking(false);
+        resumeRecognition();
+      };
+      const nextDesktop = () => {
+        if (speechIdRef.current !== id) return;
+        if (index >= chunks.length) { finishDesktop(); return; }
+        const chunk = chunks[index++];
+        if (opts.onSegmentStart) opts.onSegmentStart(chunk.segmentIndex);
+        Promise.resolve(desktopTts.speak(chunk.text, wantedVoice || ""))
+          .then(nextDesktop)
+          .catch(() => {
+            // A failed native call should still leave Aurora usable. Try the
+            // web voice once, if Chromium exposes it, instead of getting stuck.
+            if (speechIdRef.current !== id || !synth || !window.SpeechSynthesisUtterance) { finishDesktop(); return; }
+            speechPresentationRef.current = opts.onFinish ?? null;
+            finishDesktop();
+            say(text, link, { ...opts, segments: undefined });
+          });
+      };
+      const watchdog = setTimeout(() => {
+        if (speechIdRef.current === id) stopSpeechOutput();
+      }, Math.min(120000, 5000 + text.length * 90));
+      speechPresentationRef.current = () => { clearTimeout(watchdog); opts.onFinish?.(); };
+      nextDesktop();
+      return;
+    }
+
+    if (!synth || !window.SpeechSynthesisUtterance) return;
     let index = 0;
     let activeSegment = -1;
     let watchdog = null;
@@ -1726,7 +1786,7 @@ Aurora features: voice commands, planner, study path and pace, word of the day, 
                       <label>Cisco progress (%)<input type="number" min="0" max="100" value={links.ciscoPercent} onChange={(e) => setLink("ciscoPercent", e.target.value)} placeholder="0-100" /></label>
                       <label>Cisco course or profile URL<input value={links.cisco} onChange={(e) => setLink("cisco", e.target.value)} placeholder="https://www.netacad.com/dashboard" /></label>
                       <label>LinkedIn profile URL<input value={links.linkedin} onChange={(e) => setLink("linkedin", e.target.value)} placeholder="https://www.linkedin.com/in/natasharemoto/?isSelfProfile=true" /></label>
-                      <label>Aurora voice<select value={links.voiceName} onChange={(e) => setLink("voiceName", e.target.value)}><option value="">Auto (prefers female voice)</option>{links.voiceName && !voices.some((voice) => voice.name === links.voiceName) && <option value={links.voiceName}>{links.voiceName} (unavailable)</option>}{voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select></label>
+                      <label>Aurora voice<select value={links.voiceName} onChange={(e) => setLink("voiceName", e.target.value)}><option value="">Auto (prefers female voice)</option>{links.voiceName && !voices.some((voice) => voice.name === links.voiceName) && <option value={links.voiceName}>{links.voiceName} (unavailable)</option>}{voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select><button type="button" className="text-link" onClick={testAudio}><Volume2 size={14} /> Test audio</button></label>
                       <label className="wide">YouTube API key (optional, lets Aurora play any topic video herself)<input type="password" autoComplete="off" value={links.ytKey} onChange={(e) => setLink("ytKey", e.target.value)} placeholder="Paste your YouTube Data API key" /></label>
                       <label>Task reminders<select value={links.remindMin} onChange={(e) => setLink("remindMin", Number(e.target.value))}><option value={0}>Off</option><option value={15}>Every 15 min</option><option value={30}>Every 30 min</option><option value={60}>Every hour</option></select></label>
                     </div>

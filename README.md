@@ -72,7 +72,7 @@ Enable the microphone, then say:
 
 > Aurora, I’m here, wake up.
 
-Aurora displays the words it heard, so a missed wake phrase is visible instead of silent. The desktop build uses local Whisper when `.aurora-whisper/` contains the ignored Whisper runtime and model. Without Whisper, it falls back to the Windows English speech recognizer. Typed wake phrases remain available.
+Aurora displays the words it heard, so a missed wake phrase is visible instead of silent. The desktop build uses local Whisper when `.aurora-whisper/` contains the ignored Whisper runtime and model. Without Whisper, it falls back to the Windows English speech recognizer. Spoken answers use the native Windows Speech API in the installed app (with browser speech as a web-preview fallback). Use **Projects & links → Test audio** to verify the output device before relying on wake phrases. Typed wake phrases remain available.
 
 ## Orb gestures
 
@@ -128,7 +128,7 @@ git diff --cached
 
 - A Windows installer is not packaged yet.
 - Full Google/Outlook OAuth is not connected; calendar feed support and OAuth wiring are planned.
-- Background reminder and native speech bridge modules are present but still need to be connected to the current renderer before release.
+- Background reminders are still limited to the Aurora process; the native speech bridge is connected for desktop output, but a packaged Windows installer is not included yet.
 
 ## Project files
 
